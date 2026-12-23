@@ -131,7 +131,9 @@ pub fn setup_vehicle(
         Option<&Controlled>,
         Option<&ActiveSlapper>,
     )>,
+    mut transforms: Query<&mut Transform>,
     sim_config: Res<SimulationConfig>,
+    exam_cfg: Option<Res<crate::exam::ExamConfig>>,
 ) {
     let (root, infantry, is_local, is_active) = root_query
         .get(root)
@@ -155,8 +157,15 @@ pub fn setup_vehicle(
     let vehicle_body_collision_layers = GameLayer::vehicle_body_collision_layers(is_local);
     let vehicle_armor_collision_layers = GameLayer::vehicle_armor_collision_layers(is_local);
 
+    let rigid_body = if exam_cfg.is_some() {
+        RigidBody::Kinematic
+    } else {
+        RigidBody::Dynamic
+    };
     commands.entity(root).insert((
-        RigidBody::Dynamic,
+        rigid_body,
+        LinearVelocity::ZERO,
+        AngularVelocity::ZERO,
         VehicleDynamic::new(
             sim_config.vehicle.max_speed,
             sim_config.vehicle.linear_acceleration,
@@ -179,21 +188,54 @@ pub fn setup_vehicle(
     });
 
     let iter = query.of(root).any().exact("VEHICLE").flatten();
+    if is_local {
+        let vehicle_entity = query.of(root).any().exact("VEHICLE").one().unwrap();
+        commands
+            .entity(vehicle_entity)
+            .insert((crate::exam::ControlledVisualRoot, Visibility::Hidden));
+    }
     let base = iter.clone().exact("BASE").one().unwrap();
     commands.entity(base).insert((
         InfantryChassis::default(),
         ScanArmor::new(team, config.armor),
     ));
     let gimbal = iter.exact("GIMBAL").one().unwrap();
-    commands.entity(gimbal).insert(InfantryGimbal::default());
     if is_local {
         let q = query.of(gimbal).flatten();
+        let shot_entity = q.clone().exact("SHOT_DIRECTION").one().unwrap();
+        let cam_entity = q.exact("CAM_DIRECTION").one().unwrap();
+        commands.entity(shot_entity).insert(InfantryLaunchOffset);
+        commands.entity(cam_entity).insert(InfantryViewOffset);
+
+        if exam_cfg.is_some() {
+            if let Ok(mut shot_tf) = transforms.get_mut(shot_entity) {
+                shot_tf.translation = Vec3::ZERO;
+            }
+            if let Ok(mut cam_tf) = transforms.get_mut(cam_entity) {
+                cam_tf.translation = Vec3::ZERO;
+            }
+        }
+
+        let shot_rot = transforms
+            .get(shot_entity)
+            .map(|t| t.rotation)
+            .unwrap_or(Quat::IDENTITY);
+        let level_rot = (shot_rot
+            * Quat::from_euler(EulerRot::ZYX, 0.0, 0.0, std::f32::consts::FRAC_PI_2))
+        .inverse();
+        let (local_yaw, raw_pitch, _) = level_rot.to_euler(EulerRot::YXZ);
+        let pitch = raw_pitch.clamp(
+            -sim_config.vehicle.gimbal_pitch_limit,
+            sim_config.vehicle.gimbal_pitch_limit,
+        );
+        if let Ok(mut gimbal_transform) = transforms.get_mut(gimbal) {
+            gimbal_transform.rotation = Quat::from_euler(EulerRot::YXZ, local_yaw, pitch, 0.0);
+        }
         commands
-            .entity(q.clone().exact("SHOT_DIRECTION").one().unwrap())
-            .insert(InfantryLaunchOffset);
-        commands
-            .entity(q.exact("CAM_DIRECTION").one().unwrap())
-            .insert(InfantryViewOffset);
+            .entity(gimbal)
+            .insert(InfantryGimbal { local_yaw, pitch });
+    } else {
+        commands.entity(gimbal).insert(InfantryGimbal::default());
     }
 }
 

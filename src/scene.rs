@@ -187,6 +187,16 @@ async fn load_map(w: &AsyncWorld, assets: SceneAssets) -> SceneResult<LoadedMap>
     )
     .await?;
 
+    let exam_mode = w
+        .with_world(|world| world.contains_resource::<crate::exam::ExamConfig>())
+        .await;
+    if exam_mode {
+        info!("exam mode: loading GROUND.glb only (skipping outpost/calib/tech_core/power_rune)");
+        return Ok(LoadedMap {
+            robots: assets.robots,
+        });
+    }
+
     w.spawn(
         WorldAssetRoot(assets.calibration.clone()),
         Transform::IDENTITY.with_translation(Vec3::new(1.0, 2.5, 1.0)),
@@ -251,6 +261,40 @@ async fn load_map(w: &AsyncWorld, assets: SceneAssets) -> SceneResult<LoadedMap>
 
 impl LoadedMap {
     async fn spawn_robots(self, w: &AsyncWorld) -> SceneResult<()> {
+        let exam_cfg = w
+            .with_world(|world| world.get_resource::<crate::exam::ExamConfig>().cloned())
+            .await;
+
+        if let Some(cfg) = exam_cfg {
+            let player = w
+                .spawn(
+                    WorldAssetRoot(self.robots.infantry.clone()),
+                    (
+                        Transform::from_xyz(0.0, crate::exam::EXAM_PLAYER_CAM_Y_BEVY, 0.0),
+                        Infantry::new(Team::Red, INFANTRY_THREE_CONFIG),
+                        Controlled,
+                    ),
+                )
+                .await?;
+            w.run(setup_vehicle, player).await;
+
+            let target = w
+                .spawn(
+                    WorldAssetRoot(self.robots.infantry),
+                    (
+                        Transform::from_translation(cfg.initial_target_pos_bevy()).with_rotation(
+                            Quat::from_rotation_y(cfg.scenario.initial_spin_rad as f32),
+                        ),
+                        Infantry::new(Team::Blue, INFANTRY_THREE_CONFIG),
+                        SlapperInfantry,
+                        crate::exam::ExamTarget,
+                    ),
+                )
+                .await?;
+            w.run(setup_vehicle, target).await;
+            return Ok(());
+        }
+
         // Robots last, so they can never become dynamic over an empty world.
         let player = w
             .spawn(
@@ -268,7 +312,7 @@ impl LoadedMap {
             .spawn(
                 WorldAssetRoot(self.robots.infantry.clone()),
                 (
-                    Transform::from_xyz(1.0, 1.0, 1.0),
+                    Transform::from_xyz(0.0, 1.0, -3.5),
                     Infantry::new(Team::Blue, INFANTRY_THREE_CONFIG),
                     SlapperInfantry,
                 ),
@@ -280,7 +324,7 @@ impl LoadedMap {
             .spawn(
                 WorldAssetRoot(self.robots.hero),
                 (
-                    Transform::from_xyz(2.0, 1.0, 1.0),
+                    Transform::from_xyz(0.95, 1.0, -4.5),
                     Infantry::new(Team::Blue, HERO_ROBOT_CONFIG),
                     SlapperInfantry,
                     ActiveSlapper,

@@ -87,8 +87,8 @@ half_trackwidth_m = 0.15        # half of left-right wheel spacing (m)
 
 [projectile]
 lifetime = 5.0                  # seconds - projectile lifetime
-speed = 25.0                    # m/s - initial speed
-cooldown = 0.05                  # seconds - fire cooldown
+speed = 23.0                    # m/s - initial speed
+cooldown = 0.02                  # seconds - fire cooldown (rate-limited by BevyGimbal 20 Hz + heat pool)
 diameter = 0.017                # meters - projectile diameter (17mm)
 mass = 0.0032                    # kg - projectile mass (17g)
 friction = 1.1                  # friction coefficient
@@ -96,13 +96,13 @@ linear_damping = 0.0            # linear damping (set to 0 for physics-based dra
 uav_vel = 5.0
 uav_size = 0.5
 [projectile.aerodynamics]
-enabled = false                  # enable aerodynamic forces
+enabled = true                   # enable aerodynamic forces
 air_density = 1.225             # kg/m^3 - air density at sea level
-drag_coefficient = 0.22516         # Cd - smooth sphere drag coefficient
+drag_coefficient = 0.46          # Cd -> k/m ~= 0.02 matching Aimer ballistic_drag_k
 wind = [0.0, 0.0, 0.0]          # m/s - wind velocity in world coordinates
 
 [camera]
-fov = 45.0                      # degrees - field of view
+fov = 26.115                    # vertical degrees -> fx=fy~=2328.7 at 1440x1080
 free_move_speed = 8.0           # m/s - free camera movement speed
 follow_offset = [0.0, 3.0, 2.0] # follow camera offset
 mouse_sensitivity = 0.003       # mouse look sensitivity

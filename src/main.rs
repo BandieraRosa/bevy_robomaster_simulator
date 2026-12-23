@@ -2,6 +2,7 @@
 mod capture;
 mod components;
 mod config;
+mod exam;
 mod handler;
 mod robomaster;
 mod scene;
@@ -105,6 +106,16 @@ fn should_enable_talos_plugin(_app: &App) -> bool {
     !ros_capture_active || force_talos_capture
 }
 
+fn tick_projectile_cooldown(time: Res<Time>, mut cooldown: ResMut<ProjectileCooldown>) {
+    cooldown.tick(time.delta());
+}
+
+fn auto_aim_on_start() -> bool {
+    std::env::var("DAEDALUS_AUTOAIM_ON_START")
+        .map(|v| v == "1")
+        .unwrap_or(false)
+}
+
 fn main() {
     let config = SimulationConfig::default();
     let present_mode = present_mode_from_config(&config.window.present_mode).unwrap_or_else(|| {
@@ -114,6 +125,9 @@ fn main() {
         );
         PresentMode::AutoNoVsync
     });
+    let exam_cfg = exam::ExamConfig::from_env();
+    let start_auto_aim = auto_aim_on_start() || exam_cfg.is_some();
+
     let mut app = App::new();
     app.add_plugins((
         DefaultPlugins
@@ -141,20 +155,22 @@ fn main() {
         .add_plugins(MetalFxPlugin)
         .add_plugins(crate::scene::ScenePlugin)
         .add_plugins(ConfigPlugin)
+        .add_plugins(exam::ExamPlugin)
         .init_resource::<CameraMode>()
         .init_resource::<ProjectileStatistics>()
         .init_resource::<ChassisObservationFrame>()
         .init_resource::<PreviousKinematicState>()
-        .init_resource::<ControllerState>()
+        .insert_resource(ControllerState::default().with_auto_aim(start_auto_aim))
         .register_type::<ProjectileStatistics>()
         .insert_resource(Gravity(Vec3::NEG_Y * 9.81))
         .insert_resource(SubstepCount(config.physics.substep_count))
         .insert_resource(fixed_time_from_config(&config))
-        .insert_resource(SubscribeAutoAim(AtomicBool::new(false)))
-        .insert_resource(ProjectileCooldown(Timer::from_seconds(
-            config.projectile.cooldown,
-            TimerMode::Once,
-        )))
+        .insert_resource(SubscribeAutoAim(AtomicBool::new(start_auto_aim)))
+        .insert_resource(ProjectileCooldown({
+            let mut timer = Timer::from_seconds(config.projectile.cooldown, TimerMode::Once);
+            timer.tick(std::time::Duration::from_secs_f32(config.projectile.cooldown));
+            timer
+        }))
         .add_systems(Startup, (setup, setup_projectile))
         .add_observer(on_hit)
         .add_observer(on_activate)
@@ -179,8 +195,10 @@ fn main() {
                     update_auto_aim_subscription,
                     following_controls,
                     switch_slapper_control,
-                    vehicle_controls.run_if(|mode: Res<CameraMode>| mode.0 != FollowingType::Free),
-                    remote_vehicle_controls,
+                    vehicle_controls.run_if(|mode: Res<CameraMode>, exam: Option<Res<exam::ExamConfig>>| {
+                        exam.is_none() && mode.0 != FollowingType::Free
+                    }),
+                    remote_vehicle_controls.run_if(|exam: Option<Res<exam::ExamConfig>>| exam.is_none()),
                     gimbal_controls,
                     gimbal_pid_controls.run_if(|enabled: Res<SubscribeAutoAim>| {
                         enabled.load(std::sync::atomic::Ordering::Acquire)
@@ -201,6 +219,7 @@ fn main() {
                     .before(RenderSystems::Render),
                 // Cleanup phase
                 (
+                    tick_projectile_cooldown,
                     cleanup_projectiles,
                     screenshot_on_f2
                         .run_if(|input: Res<ButtonInput<KeyCode>>| input.just_pressed(KeyCode::F2)),
@@ -227,6 +246,12 @@ fn main() {
         )
         .add_systems(PostUpdate, uav_launch.after(TransformSystems::Propagate))
         .add_systems(FixedUpdate, projectile_aerodynamics);
+
+    if let Some(cfg) = exam_cfg {
+        let rt = exam::ExamRuntime::new(&cfg);
+        app.insert_resource(cfg).insert_resource(rt);
+        info!("exam mode enabled");
+    }
 
     if config.debug.diagnostics {
         app.add_plugins((
