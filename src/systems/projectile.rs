@@ -36,7 +36,6 @@ pub fn setup_projectile(
 }
 
 pub fn projectile_launch(
-    time: Res<Time>,
     mut cooldown: ResMut<ProjectileCooldown>,
     mut stats: ResMut<ProjectileStatistics>,
     config: Res<SimulationConfig>,
@@ -55,7 +54,6 @@ pub fn projectile_launch(
     >,
     launch_offset: Single<&Transform, (With<Controlled>, With<InfantryLaunchOffset>)>,
 ) {
-    cooldown.tick(time.delta());
     if !cooldown.is_finished() {
         return;
     }

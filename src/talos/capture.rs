@@ -26,9 +26,15 @@ pub struct TalosFrameStamp {
     pub timestamp_ns: u64,
 }
 
-pub fn advance_talos_frame_stamp(mut stamp: ResMut<TalosFrameStamp>) {
+pub fn advance_talos_frame_stamp(
+    mut stamp: ResMut<TalosFrameStamp>,
+    exam_runtime: Option<Res<crate::exam::ExamRuntime>>,
+) {
     stamp.frame_seq = FRAME_SEQ.fetch_add(1, Ordering::Relaxed);
-    stamp.timestamp_ns = now_ns();
+    stamp.timestamp_ns = exam_runtime
+        .as_ref()
+        .map(|rt| rt.sim_ns)
+        .unwrap_or_else(now_ns);
 }
 
 /// Extracted pose data from MainApp to RenderApp for synchronized publishing

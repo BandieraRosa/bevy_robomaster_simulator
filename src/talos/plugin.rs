@@ -41,6 +41,16 @@ impl Default for TalosPluginConfig {
     }
 }
 
+fn should_publish_ground_truth() -> bool {
+    let hide = std::env::var("DAEDALUS_HIDE_GROUND_TRUTH")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let exam = std::env::var("DAEDALUS_EXAM_SCENARIO")
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false);
+    !hide && !exam
+}
+
 #[derive(Default)]
 pub struct TalosPlugin {
     pub config: TalosPluginConfig,
@@ -96,11 +106,15 @@ impl Plugin for TalosPlugin {
             Last,
             publish_talos_runtime_state_system.after(advance_talos_frame_stamp),
         );
-        app.add_systems(
-            Last,
-            crate::talos::ground_truth::publish_ground_truth_system
-                .after(publish_talos_runtime_state_system),
-        );
+        if should_publish_ground_truth() {
+            app.add_systems(
+                Last,
+                crate::talos::ground_truth::publish_ground_truth_system
+                    .after(publish_talos_runtime_state_system),
+            );
+        } else {
+            info!("talos ground_truth publishing disabled (exam/anti-cheat mode)");
+        }
         app.add_systems(
             Last,
             process_subscription
@@ -141,7 +155,19 @@ fn process_subscription(
         });
     }
 
-    let target = GimbalAimTarget::from_solver_degrees(cmd.yaw_deg, -cmd.pitch_deg);
+    let yaw_vel = if cmd.yaw_vel_radps.is_finite() {
+        cmd.yaw_vel_radps
+    } else {
+        0.0
+    };
+    // host/target_euler pit_dot is FLU nose-down positive; Bevy GimbalAimTarget pitch is nose-up positive.
+    let pitch_vel = if cmd.pitch_vel_radps.is_finite() {
+        -cmd.pitch_vel_radps
+    } else {
+        0.0
+    };
+    let target = GimbalAimTarget::from_solver_degrees(cmd.yaw_deg, -cmd.pitch_deg)
+        .with_velocity_radps(yaw_vel, pitch_vel);
     match tracker {
         Some(mut tracker) => tracker.retarget(target),
         None => {

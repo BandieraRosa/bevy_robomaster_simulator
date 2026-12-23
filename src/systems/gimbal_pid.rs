@@ -4,10 +4,12 @@ use crate::components::{Controlled, InfantryChassis, InfantryGimbal, InfantryLau
 use crate::config::{GimbalAxisPidConfig, SimulationConfig};
 
 /// Absolute muzzle-frame aim target produced by an external auto-aim solver.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct GimbalAimTarget {
     pub yaw: f32,
     pub pitch: f32,
+    pub yaw_vel: f32,
+    pub pitch_vel: f32,
 }
 
 impl GimbalAimTarget {
@@ -16,7 +18,16 @@ impl GimbalAimTarget {
         Self {
             yaw: yaw_deg.to_radians(),
             pitch: (pitch_deg - 90.0).to_radians(),
+            yaw_vel: 0.0,
+            pitch_vel: 0.0,
         }
+    }
+
+    /// Attach velocity feedforward in the gimbal's local frame (rad/s: yaw CCW+, pitch up+).
+    pub fn with_velocity_radps(mut self, yaw_vel: f32, pitch_vel: f32) -> Self {
+        self.yaw_vel = yaw_vel;
+        self.pitch_vel = pitch_vel;
+        self
     }
 
     fn rotation(self) -> Quat {
@@ -146,8 +157,10 @@ pub fn gimbal_pid_controls(
     );
     let (yaw_error, pitch_error) = (error.x, error.y);
     let pid = &config.vehicle.gimbal_pid;
-    let yaw_rate = tracker.yaw.step(yaw_error, &pid.yaw, dt);
-    let pitch_rate = tracker.pitch.step(pitch_error, &pid.pitch, dt);
+    let yaw_rate = (tracker.yaw.step(yaw_error, &pid.yaw, dt) + tracker.target().yaw_vel)
+        .clamp(-pid.yaw.max_rate, pid.yaw.max_rate);
+    let pitch_rate = (tracker.pitch.step(pitch_error, &pid.pitch, dt) + tracker.target().pitch_vel)
+        .clamp(-pid.pitch.max_rate, pid.pitch.max_rate);
 
     (gimbal_data.local_yaw, gimbal_data.pitch, _) =
         gimbal_transform.rotation.to_euler(EulerRot::YXZ);
@@ -188,6 +201,7 @@ mod tests {
         let mut tracker = GimbalAimTracker::new(GimbalAimTarget {
             yaw: 0.0,
             pitch: 0.0,
+            ..default()
         });
         let yaw_config = axis(10.0, 20.0);
         let pitch_config = axis(4.0, 1.0);
@@ -204,6 +218,7 @@ mod tests {
         let mut tracker = GimbalAimTracker::new(GimbalAimTarget {
             yaw: 0.0,
             pitch: 0.0,
+            ..default()
         });
         let config = axis(0.0, 20.0);
 
@@ -232,6 +247,7 @@ mod tests {
         let mut tracker = GimbalAimTracker::new(GimbalAimTarget {
             yaw: 0.0,
             pitch: 0.0,
+            ..default()
         });
         tracker.yaw.step(0.1, &axis(10.0, 20.0), 0.01);
         let integral = tracker.yaw.integral;
@@ -239,6 +255,7 @@ mod tests {
         tracker.retarget(GimbalAimTarget {
             yaw: 0.5,
             pitch: 0.1,
+            ..default()
         });
 
         assert_eq!(tracker.yaw.integral, integral);
@@ -277,6 +294,7 @@ mod tests {
         let mut tracker = GimbalAimTracker::new(GimbalAimTarget {
             yaw: 0.0,
             pitch: 0.0,
+            ..default()
         });
         let yaw_config = axis(10.0, 20.0);
         let pitch_config = axis(6.0, 20.0);
@@ -301,5 +319,50 @@ mod tests {
     fn wrap_angle_takes_the_short_way_around() {
         assert!((wrap_angle(std::f32::consts::TAU + 0.2) - 0.2).abs() < 1e-5);
         assert!((wrap_angle(std::f32::consts::PI + 0.1) + std::f32::consts::PI - 0.1).abs() < 1e-5);
+    }
+
+    #[test]
+    fn velocity_feedforward_eliminates_steady_state_ramp_lag() {
+        let chassis = Quat::from_rotation_y(1.2);
+        let mount = Quat::from_euler(EulerRot::YXZ, 0.4, 0.25, 0.15);
+        let yaw_config = axis(5.0, 20.0);
+        let pitch_config = axis(5.0, 20.0);
+        let yaw_vel = 1.5_f32;
+        let pitch_vel = -0.5_f32;
+        let dt = 1.0 / 240.0;
+
+        let mut tracker = GimbalAimTracker::new(GimbalAimTarget::default());
+        let mut local = Quat::from_euler(EulerRot::YXZ, 0.2, -0.1, 0.0);
+        for i in 0..480 {
+            let t = i as f32 * dt;
+            let goal_yaw = 0.2 + yaw_vel * t;
+            let goal_pitch = -0.1 + pitch_vel * t;
+            let target_world = chassis * Quat::from_euler(EulerRot::YXZ, goal_yaw, goal_pitch, 0.0) * mount;
+            tracker.retarget(
+                GimbalAimTarget {
+                    yaw: goal_yaw,
+                    pitch: goal_pitch,
+                    yaw_vel,
+                    pitch_vel,
+                },
+            );
+            let gimbal_world = chassis * local;
+            let error = tracking_error(target_world, local, gimbal_world, gimbal_world * mount);
+            let (mut yaw, mut pitch, _) = local.to_euler(EulerRot::YXZ);
+            let yaw_rate = (tracker.yaw.step(error.x, &yaw_config, dt) + tracker.target().yaw_vel)
+                .clamp(-yaw_config.max_rate, yaw_config.max_rate);
+            let pitch_rate = (tracker.pitch.step(error.y, &pitch_config, dt) + tracker.target().pitch_vel)
+                .clamp(-pitch_config.max_rate, pitch_config.max_rate);
+            yaw += yaw_rate * dt;
+            pitch += pitch_rate * dt;
+            local = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
+        }
+
+        let t_end = 480.0 * dt;
+        let (yaw, pitch, _) = local.to_euler(EulerRot::YXZ);
+        let err_yaw = wrap_angle(yaw - (0.2 + yaw_vel * t_end));
+        let err_pitch = wrap_angle(pitch - (-0.1 + pitch_vel * t_end));
+        assert!(err_yaw.abs() < 1e-3, "yaw ramp lag was {err_yaw}");
+        assert!(err_pitch.abs() < 1e-3, "pitch ramp lag was {err_pitch}");
     }
 }

@@ -60,9 +60,13 @@ pub struct GimbalCmd {
     pub pitch_deg: f32,
     pub distance_m: f32,
     pub fire_advice: u8,
-    pub _pad: [u8; 11],
+    pub _pad0: [u8; 3],
+    pub yaw_vel_radps: f32,
+    pub pitch_vel_radps: f32,
 }
 const _: () = assert!(size_of::<GimbalCmd>() == 32);
+const _: () = assert!(std::mem::offset_of!(GimbalCmd, yaw_vel_radps) == 24);
+const _: () = assert!(std::mem::offset_of!(GimbalCmd, pitch_vel_radps) == 28);
 
 #[repr(C, align(64))]
 #[derive(Debug, Clone, Copy, Default)]

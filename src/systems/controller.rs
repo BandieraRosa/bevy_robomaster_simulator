@@ -142,6 +142,11 @@ pub struct ControllerState {
 }
 
 impl ControllerState {
+    pub fn with_auto_aim(mut self, enabled: bool) -> Self {
+        self.keyboard_auto_aim = enabled;
+        self
+    }
+
     pub fn reset_frame(&mut self) {
         self.controlled = ControllerInput::default();
         self.remote = ControllerInput::default();

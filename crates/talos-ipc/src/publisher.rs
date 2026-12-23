@@ -120,6 +120,10 @@ impl ShmPublisher {
         true
     }
 
+    pub fn has_consumer_consumed_frame(&self) -> bool {
+        self.last_synchronized_frame_seq.is_some() && self.synchronized_frame_consumed()
+    }
+
     fn synchronized_frame_consumed(&self) -> bool {
         unsafe {
             let meta = self.meta_region.as_ref::<ShmMetaRegion>();
