@@ -1,12 +1,16 @@
 use crate::capture::{CaptureSource, IMAGE_HEIGHT, IMAGE_WIDTH, compute_camera_intrinsics};
-use crate::components::{CameraMode, FollowingType};
+use crate::components::{
+    CameraMode, Controlled, FollowingType, Infantry, InfantryGimbal, InfantryLaunchOffset,
+};
 use crate::config::SimulationConfig;
 use crate::robomaster::prelude::{
     Armor, ArmorParts, MarkerData, RM2027_MIN_DETECTION_INTERVAL_S,
     RM2027_MIN_IMPACT_NORMAL_SPEED_MPS,
 };
 use crate::statistic::ProjectileStatistics;
-use crate::talos::capture::{TalosFrameStamp, advance_talos_frame_stamp};
+use crate::systems::{FixedSimSystems, spawn_17mm_projectile};
+use crate::talos::capture::advance_talos_frame_stamp;
+use avian3d::prelude::{AngularVelocity, LinearVelocity, PhysicsSystems};
 use bevy::app::AppExit;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -331,6 +335,155 @@ pub fn compute_motion(cfg: &ExamScenario, t: f64) -> (f64, f64, f64, f64) {
     }
 }
 
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub struct LauncherShotTrigger {
+    pub shot_id: u32,
+    pub request_ns: u64,
+    pub fire_ns: u64,
+    pub bullet_speed_mps: f32,
+    pub heat_before: f32,
+    pub heat_after: f32,
+    pub heat_limit: f32,
+    pub shot_interval_us: u32,
+}
+
+#[derive(Resource, Debug, Clone)]
+pub struct ExamLauncher {
+    pub single_shot_heat: f32,
+    pub heat_limit: f32,
+    pub cooling_rate: f32,
+    pub max_fire_frequency_hz: f32,
+    pub min_fire_interval_s: f64,
+    pub fire_delay_s: f64,
+    pub bullet_speed_mps: f32,
+    pub fire_intent: bool,
+    pub current_heat: f32,
+    pub shot_count: u32,
+    pub pending_fire: bool,
+    pub pending_request_ns: u64,
+    pub pending_fire_time_s: f64,
+    pub next_fire_request_s: f64,
+    pub last_fire_s: Option<f64>,
+    pub last_fire_ns: u64,
+    pub last_shot_interval_us: u32,
+    /// 0=None, 1=Pending, 2=RateLimit, 3=HeatLimit.
+    pub last_reject_reason: u8,
+}
+
+impl ExamLauncher {
+    pub fn from_config(config: &SimulationConfig) -> Self {
+        let p = &config.projectile;
+        let max_hz = p.max_fire_frequency_hz.max(0.0);
+        Self {
+            single_shot_heat: p.single_shot_heat.max(0.0),
+            heat_limit: p.shooter_heat_limit.max(0.0),
+            cooling_rate: p.shooter_cooling_value.max(0.0),
+            max_fire_frequency_hz: max_hz,
+            min_fire_interval_s: if max_hz > 0.0 {
+                1.0 / (max_hz as f64)
+            } else {
+                0.0
+            },
+            fire_delay_s: (p.fire_delay_ms.max(0.0) as f64) * 1e-3,
+            bullet_speed_mps: p.speed.max(0.0),
+            fire_intent: false,
+            current_heat: 0.0,
+            shot_count: 0,
+            pending_fire: false,
+            pending_request_ns: 0,
+            pending_fire_time_s: 0.0,
+            next_fire_request_s: 0.0,
+            last_fire_s: None,
+            last_fire_ns: 0,
+            last_shot_interval_us: 0,
+            last_reject_reason: 0,
+        }
+    }
+
+    #[inline]
+    pub fn set_fire_intent(&mut self, fire: bool) {
+        self.fire_intent = fire;
+    }
+
+    #[inline]
+    fn reject_reason(&self, now_s: f64) -> Option<u8> {
+        if self.pending_fire {
+            return Some(1);
+        }
+        if self.min_fire_interval_s > 0.0 && now_s + 1e-9 < self.next_fire_request_s {
+            return Some(2);
+        }
+        if self.heat_limit > 0.0 && self.current_heat + self.single_shot_heat >= self.heat_limit {
+            return Some(3);
+        }
+        None
+    }
+
+    #[inline]
+    pub fn can_fire_now(&self, now_s: f64) -> bool {
+        self.reject_reason(now_s).is_none()
+    }
+
+    fn promote_due_shot(&mut self, now_s: f64, now_ns: u64) -> Option<LauncherShotTrigger> {
+        if !self.pending_fire || now_s + 1e-9 < self.pending_fire_time_s {
+            return None;
+        }
+        self.pending_fire = false;
+        let interval_us = match self.last_fire_s {
+            Some(prev) if now_s > prev => ((now_s - prev) * 1e6).round().clamp(0.0, u32::MAX as f64) as u32,
+            _ => 0,
+        };
+        self.last_fire_s = Some(now_s);
+        self.last_fire_ns = now_ns;
+        self.last_shot_interval_us = interval_us;
+
+        let heat_before = self.current_heat;
+        self.current_heat += self.single_shot_heat;
+        self.shot_count += 1;
+        Some(LauncherShotTrigger {
+            shot_id: self.shot_count,
+            request_ns: self.pending_request_ns,
+            fire_ns: now_ns,
+            bullet_speed_mps: self.bullet_speed_mps,
+            heat_before,
+            heat_after: self.current_heat,
+            heat_limit: self.heat_limit,
+            shot_interval_us: interval_us,
+        })
+    }
+
+    pub fn step(
+        &mut self,
+        now_s: f64,
+        now_ns: u64,
+        dt_s: f64,
+        allow_new_fire: bool,
+    ) -> Option<LauncherShotTrigger> {
+        if dt_s > 0.0 {
+            self.current_heat = (self.current_heat - self.cooling_rate * (dt_s as f32)).max(0.0);
+        }
+        let mut emitted = self.promote_due_shot(now_s, now_ns);
+        if self.fire_intent && allow_new_fire {
+            match self.reject_reason(now_s) {
+                None => {
+                    self.pending_fire = true;
+                    self.pending_request_ns = now_ns;
+                    self.pending_fire_time_s = now_s + self.fire_delay_s;
+                    self.next_fire_request_s = now_s + self.min_fire_interval_s;
+                    self.last_reject_reason = 0;
+                    if emitted.is_none() {
+                        emitted = self.promote_due_shot(now_s, now_ns);
+                    }
+                }
+                Some(reason) => {
+                    self.last_reject_reason = reason;
+                }
+            }
+        }
+        emitted
+    }
+}
+
 #[derive(Resource)]
 pub struct ExamRuntime {
     pub started: bool,
@@ -345,6 +498,7 @@ pub struct ExamRuntime {
     pub last_written_us: Option<u64>,
     pub finished: bool,
     truth_writer: Option<BufWriter<File>>,
+    events_writer: Option<BufWriter<File>>,
     rows_since_flush: usize,
 }
 
@@ -364,6 +518,12 @@ impl ExamRuntime {
             writer.flush().ok();
             writer
         });
+        let events_writer = cfg.truth_path.as_ref().map(|path| {
+            let ep = events_path_for(path);
+            let file = File::create(&ep)
+                .unwrap_or_else(|e| panic!("failed to create bevy events log {ep:?}: {e}"));
+            BufWriter::new(file)
+        });
 
         Self {
             started: false,
@@ -378,14 +538,77 @@ impl ExamRuntime {
             last_written_us: None,
             finished: false,
             truth_writer,
+            events_writer,
             rows_since_flush: 0,
         }
     }
 
-    fn flush_truth(&mut self) {
+    pub fn log_launch_event(
+        &mut self,
+        shot: LauncherShotTrigger,
+        muzzle_pos_aim: Vec3,
+        muzzle_dir_aim: Vec3,
+    ) {
+        if let Some(w) = &mut self.events_writer {
+            let line = serde_json::json!({
+                "t": "launch",
+                "shot_id": shot.shot_id,
+                "req_us": shot.request_ns / 1000,
+                "fire_us": shot.fire_ns / 1000,
+                "v": shot.bullet_speed_mps,
+                "hb": shot.heat_before,
+                "ha": shot.heat_after,
+                "hl": shot.heat_limit,
+                "muzzle_pos": [muzzle_pos_aim.x, muzzle_pos_aim.y, muzzle_pos_aim.z],
+                "muzzle_dir": [muzzle_dir_aim.x, muzzle_dir_aim.y, muzzle_dir_aim.z],
+            });
+            let _ = writeln!(w, "{line}");
+            let _ = w.flush();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn log_impact_event(
+        &mut self,
+        shot_id: u64,
+        plate: &str,
+        hit: bool,
+        core_hit: bool,
+        outcome: &str,
+        t_hit_us: u64,
+        v_n: f32,
+        u_m: f32,
+        v_m: f32,
+        panel_x_m: f32,
+        panel_y_m: f32,
+    ) {
+        if let Some(w) = &mut self.events_writer {
+            let line = serde_json::json!({
+                "t": "impact",
+                "shot_id": shot_id,
+                "plate": plate,
+                "hit": hit,
+                "core_hit": core_hit,
+                "outcome": outcome,
+                "t_hit_us": t_hit_us,
+                "v_n": v_n,
+                "u_m": u_m,
+                "v_m": v_m,
+                "panel_x_m": panel_x_m,
+                "panel_y_m": panel_y_m,
+            });
+            let _ = writeln!(w, "{line}");
+            let _ = w.flush();
+        }
+    }
+
+    fn flush_all(&mut self) {
         if let Some(w) = &mut self.truth_writer {
             let _ = w.flush();
             self.rows_since_flush = 0;
+        }
+        if let Some(w) = &mut self.events_writer {
+            let _ = w.flush();
         }
     }
 }
@@ -446,6 +669,12 @@ fn meta_path_for(truth_path: &Path) -> PathBuf {
 fn stats_path_for(truth_path: &Path) -> PathBuf {
     let mut s = truth_path.as_os_str().to_os_string();
     s.push(".bevy_stats.json");
+    PathBuf::from(s)
+}
+
+fn events_path_for(truth_path: &Path) -> PathBuf {
+    let mut s = truth_path.as_os_str().to_os_string();
+    s.push(".bevy_events.jsonl");
     PathBuf::from(s)
 }
 
@@ -536,7 +765,7 @@ fn exam_step_target(
     }
 
     if runtime.started && !runtime.finished {
-        let dt = time.delta_secs_f64().min(0.05);
+        let dt = time.delta_secs_f64();
         if dt > 0.0 {
             let (_, _, _, omega_z) = compute_motion(&cfg.scenario, runtime.sim_s);
             runtime.sim_s += dt;
@@ -581,18 +810,15 @@ fn is_descendant_of(mut entity: Entity, root: Entity, child_of: &Query<&ChildOf>
     false
 }
 
-fn exam_record_truth(
+fn exam_record_truth_tick(
     cfg: Res<ExamConfig>,
     sim_config: Res<SimulationConfig>,
-    stamp: Res<TalosFrameStamp>,
-    stats: Res<ProjectileStatistics>,
     mut runtime: ResMut<ExamRuntime>,
     cam_query: Query<&GlobalTransform, With<CaptureSource>>,
     target_query: Query<(Entity, &GlobalTransform), With<ExamTarget>>,
     armor_roots: Query<(Entity, &Armor, &ArmorParts)>,
     markers: Query<(&MarkerData, &GlobalTransform)>,
     child_of: Query<&ChildOf>,
-    mut app_exit: MessageWriter<AppExit>,
 ) {
     if runtime.finished {
         return;
@@ -665,7 +891,7 @@ fn exam_record_truth(
         let Ok(cam_global) = cam_query.single() else {
             return;
         };
-        let sim_us = stamp.timestamp_ns / 1000;
+        let sim_us = runtime.sim_ns / 1000;
         if runtime.last_written_us != Some(sim_us) {
             let cam_pos = bevy_vec_to_aim(cam_global.translation());
             let cam_rot = mat3_row_major(bevy_rot_to_aim_mat3(cam_global.rotation()));
@@ -702,33 +928,92 @@ fn exam_record_truth(
             }
             runtime.last_written_us = Some(sim_us);
         }
-
-        if runtime.sim_s >= cfg.duration_s + cfg.tail_s {
-            runtime.flush_truth();
-            if let Some(truth_path) = &cfg.truth_path {
-                let sp = stats_path_for(truth_path);
-                let stats_json = serde_json::to_string_pretty(&BevyStatsFile {
-                    launches: stats.launch_count,
-                    accurate_hits: stats.accurate_count,
-                    low_vn_rejected: stats.low_vn_rejected_count,
-                    cooldown_rejected: stats.cooldown_rejected_count,
-                })
-                .expect("failed to serialize bevy stats");
-                let _ = fs::write(&sp, stats_json + "\n");
-            }
-            info!(
-                "[exam-bevy] finished scenario={} sim_s={:.3} bevy_launches={} bevy_hits={} low_vn_rej={} cooldown_rej={}",
-                cfg.scenario.id,
-                runtime.sim_s,
-                stats.launch_count,
-                stats.accurate_count,
-                stats.low_vn_rejected_count,
-                stats.cooldown_rejected_count
-            );
-            runtime.finished = true;
-            app_exit.write(AppExit::Success);
-        }
     }
+}
+
+/// Runs in `FixedPostUpdate` right after tick k's physics step completes, so spawned
+/// projectiles start flying on tick k+1 (`[t_k, t_{k+1}]`) with zero tick-phase bias.
+#[allow(clippy::too_many_arguments)]
+pub fn exam_launcher_step(
+    time: Res<Time>,
+    cfg: Res<ExamConfig>,
+    sim_config: Res<SimulationConfig>,
+    mut launcher: ResMut<ExamLauncher>,
+    mut runtime: ResMut<ExamRuntime>,
+    mut stats: ResMut<ProjectileStatistics>,
+    mut commands: Commands,
+    setting: Option<Res<crate::components::ProjectileSetting>>,
+    infantry: Option<
+        Single<
+            (&Transform, &LinearVelocity, &AngularVelocity),
+            (With<Infantry>, With<Controlled>),
+        >,
+    >,
+    gimbal: Option<
+        Single<(&GlobalTransform, &InfantryGimbal), (With<Controlled>, Without<crate::components::InfantryChassis>)>,
+    >,
+    launch_offset: Option<Single<&Transform, (With<Controlled>, With<InfantryLaunchOffset>)>>,
+) {
+    if !runtime.started || runtime.finished {
+        return;
+    }
+    let allow_new_fire = runtime.sim_s < cfg.duration_s;
+    let Some(shot) = launcher.step(runtime.sim_s, runtime.sim_ns, time.delta_secs_f64(), allow_new_fire) else {
+        return;
+    };
+    let (Some(setting), Some(infantry), Some(gimbal), Some(launch_offset)) =
+        (setting, infantry, gimbal, launch_offset)
+    else {
+        return;
+    };
+    if let Some((pos_bevy, dir_bevy)) = spawn_17mm_projectile(
+        &mut commands,
+        &sim_config,
+        &setting,
+        infantry.0,
+        infantry.1,
+        infantry.2,
+        gimbal.0,
+        &launch_offset,
+        Some(shot.shot_id as u64),
+    ) {
+        stats.increase_launch();
+        runtime.log_launch_event(shot, bevy_vec_to_aim(pos_bevy), bevy_vec_to_aim(dir_bevy));
+    }
+}
+
+fn exam_finalize_if_finished(
+    cfg: Res<ExamConfig>,
+    stats: Res<ProjectileStatistics>,
+    mut runtime: ResMut<ExamRuntime>,
+    mut app_exit: MessageWriter<AppExit>,
+) {
+    if !runtime.started || runtime.finished || runtime.sim_s < cfg.duration_s + cfg.tail_s {
+        return;
+    }
+    runtime.flush_all();
+    if let Some(truth_path) = &cfg.truth_path {
+        let sp = stats_path_for(truth_path);
+        let stats_json = serde_json::to_string_pretty(&BevyStatsFile {
+            launches: stats.launch_count,
+            accurate_hits: stats.accurate_count,
+            low_vn_rejected: stats.low_vn_rejected_count,
+            cooldown_rejected: stats.cooldown_rejected_count,
+        })
+        .expect("failed to serialize bevy stats");
+        let _ = fs::write(&sp, stats_json + "\n");
+    }
+    info!(
+        "[exam-bevy] finished scenario={} sim_s={:.3} bevy_launches={} bevy_hits={} low_vn_rej={} cooldown_rej={}",
+        cfg.scenario.id,
+        runtime.sim_s,
+        stats.launch_count,
+        stats.accurate_count,
+        stats.low_vn_rejected_count,
+        stats.cooldown_rejected_count
+    );
+    runtime.finished = true;
+    app_exit.write(AppExit::Success);
 }
 
 pub struct ExamPlugin;
@@ -740,14 +1025,27 @@ impl Plugin for ExamPlugin {
             sync_controlled_first_person_visibility.in_set(crate::systems::GameplaySystems::GameLogic),
         );
         app.add_systems(
-            Update,
+            FixedUpdate,
             exam_step_target
                 .run_if(resource_exists::<ExamConfig>)
-                .in_set(crate::systems::GameplaySystems::GameLogic),
+                .in_set(FixedSimSystems::StepClockAndTarget),
+        );
+        app.add_systems(
+            FixedUpdate,
+            exam_record_truth_tick
+                .run_if(resource_exists::<ExamConfig>)
+                .in_set(FixedSimSystems::RecordTruthAndAero),
+        );
+        app.add_systems(
+            FixedPostUpdate,
+            exam_launcher_step
+                .after(PhysicsSystems::Last)
+                .run_if(resource_exists::<ExamConfig>)
+                .run_if(resource_exists::<ExamLauncher>),
         );
         app.add_systems(
             Last,
-            exam_record_truth
+            exam_finalize_if_finished
                 .after(advance_talos_frame_stamp)
                 .run_if(resource_exists::<ExamConfig>),
         );
@@ -861,5 +1159,63 @@ mod tests {
             assert_eq!(z, 0.0);
             assert!(w >= s.s3_spin_min_rad_s - 1e-9 && w <= s.s3_spin_max_rad_s + 1e-9);
         }
+    }
+
+    #[test]
+    fn exam_launcher_heat_pool_delay_and_rate_limit() {
+        let mut cfg = SimulationConfig::default();
+        cfg.projectile.speed = 22.0;
+        cfg.projectile.single_shot_heat = 10.0;
+        cfg.projectile.shooter_heat_limit = 240.0;
+        cfg.projectile.shooter_cooling_value = 40.0;
+        cfg.projectile.max_fire_frequency_hz = 20.0;
+        cfg.projectile.fire_delay_ms = 30.0;
+
+        let mut launcher = ExamLauncher::from_config(&cfg);
+        let dt = 0.004;
+        launcher.set_fire_intent(true);
+
+        // t=0.000 accepts request (pending, delay=30 ms)
+        assert!(launcher.step(0.0, 1_000_000, dt, true).is_none());
+        assert!(launcher.pending_fire);
+        assert_eq!(launcher.last_reject_reason, 0);
+
+        // t=0.004..0.028 still pending
+        for i in 1..=7 {
+            let t = i as f64 * dt;
+            assert!(launcher.step(t, 1_000_000 + (t * 1e9) as u64, dt, true).is_none());
+            assert_eq!(launcher.last_reject_reason, 1);
+        }
+
+        // t=0.032 promotes shot 1 (after 30 ms delay), then rate-limited until t=0.050
+        let s1 = launcher.step(0.032, 33_000_000, dt, true).expect("shot 1");
+        assert_eq!(s1.shot_id, 1);
+        assert!((s1.heat_after - 10.0).abs() < 1e-4);
+        assert_eq!(launcher.last_reject_reason, 2);
+
+        // Hold trigger -> shot 2 accepted at t=0.052, fires at t=0.084 (interval=52 ms)
+        let mut shot2 = None;
+        for i in 9..=25 {
+            let t = i as f64 * dt;
+            if let Some(s) = launcher.step(t, 1_000_000 + (t * 1e9) as u64, dt, true) {
+                shot2 = Some(s);
+                break;
+            }
+        }
+        let s2 = shot2.expect("shot 2");
+        assert_eq!(s2.shot_id, 2);
+        assert!(s2.shot_interval_us >= 50_000);
+
+        // Heat limit rejection: heat + 10 >= 240 blocks new shots
+        launcher.pending_fire = false;
+        launcher.next_fire_request_s = 0.0;
+        launcher.current_heat = 232.0;
+        assert!(launcher.step(1.0, 1_001_000_000, dt, true).is_none());
+        assert_eq!(launcher.last_reject_reason, 3);
+
+        // allow_new_fire = false during tail stops new requests
+        launcher.current_heat = 0.0;
+        assert!(launcher.step(2.0, 2_001_000_000, dt, false).is_none());
+        assert!(!launcher.pending_fire);
     }
 }

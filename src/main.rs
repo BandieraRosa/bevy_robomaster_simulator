@@ -200,9 +200,6 @@ fn main() {
                     }),
                     remote_vehicle_controls.run_if(|exam: Option<Res<exam::ExamConfig>>| exam.is_none()),
                     gimbal_controls,
-                    gimbal_pid_controls.run_if(|enabled: Res<SubscribeAutoAim>| {
-                        enabled.load(std::sync::atomic::Ordering::Acquire)
-                    }),
                     remote_gimbal_controls,
                 )
                     .chain()
@@ -245,11 +242,50 @@ fn main() {
                 .run_if(controller_dart_just_pressed),
         )
         .add_systems(PostUpdate, uav_launch.after(TransformSystems::Propagate))
-        .add_systems(FixedUpdate, projectile_aerodynamics);
+        .configure_sets(
+            FixedUpdate,
+            (
+                systems::FixedSimSystems::StepClockAndTarget,
+                systems::FixedSimSystems::ConsumeCommands,
+                systems::FixedSimSystems::ActuateGimbal,
+                systems::FixedSimSystems::PropagateTransforms,
+                systems::FixedSimSystems::RecordTruthAndAero,
+            )
+                .chain(),
+        )
+        .add_systems(
+            FixedUpdate,
+            (
+                gimbal_pid_controls.run_if(|enabled: Res<SubscribeAutoAim>| {
+                    enabled.load(std::sync::atomic::Ordering::Acquire)
+                }),
+                systems::update_camera_follow
+                    .run_if(|mode: Res<CameraMode>| mode.0 != FollowingType::Free),
+            )
+                .chain()
+                .in_set(systems::FixedSimSystems::ActuateGimbal),
+        )
+        .add_systems(
+            FixedUpdate,
+            (
+                bevy::transform::systems::mark_dirty_trees,
+                bevy::transform::systems::propagate_parent_transforms,
+                bevy::transform::systems::sync_simple_transforms,
+            )
+                .chain()
+                .in_set(systems::FixedSimSystems::PropagateTransforms),
+        )
+        .add_systems(
+            FixedUpdate,
+            projectile_aerodynamics.in_set(systems::FixedSimSystems::RecordTruthAndAero),
+        );
 
     if let Some(cfg) = exam_cfg {
         let rt = exam::ExamRuntime::new(&cfg);
-        app.insert_resource(cfg).insert_resource(rt);
+        let launcher = exam::ExamLauncher::from_config(&config);
+        app.insert_resource(cfg)
+            .insert_resource(rt)
+            .insert_resource(launcher);
         info!("exam mode enabled");
     }
 

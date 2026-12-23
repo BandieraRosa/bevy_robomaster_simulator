@@ -35,6 +35,55 @@ pub fn setup_projectile(
     ));
 }
 
+#[derive(Component, Debug, Copy, Clone, Default)]
+pub struct ProjectileShotId(pub u64);
+
+/// Spawns one 17 mm projectile at the current muzzle pose and returns `(spawn_pos_bevy, dir_bevy)`.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_17mm_projectile(
+    commands: &mut Commands,
+    config: &SimulationConfig,
+    setting: &ProjectileSetting,
+    infantry_tf: &Transform,
+    infantry_lin: &LinearVelocity,
+    infantry_ang: &AngularVelocity,
+    gimbal_global: &GlobalTransform,
+    launch_offset: &Transform,
+    shot_id: Option<u64>,
+) -> Option<(Vec3, Vec3)> {
+    let direction = (gimbal_global.rotation() * launch_offset.rotation)
+        .mul_vec3(Vec3::Y)
+        .normalize_or_zero();
+    if direction == Vec3::ZERO {
+        return None;
+    }
+    let spawn_pos = infantry_tf.translation + (gimbal_global.rotation() * launch_offset.translation);
+    let vel = infantry_lin.0 + direction * config.projectile.speed;
+    let mut entity = commands.spawn((
+        RigidBody::Dynamic,
+        Collider::sphere(config.projectile.diameter / 2.0),
+        Mass(config.projectile.mass),
+        Friction::new(config.projectile.friction),
+        Restitution::new(0.3),
+        LinearDamping(config.projectile.linear_damping),
+        GameLayer::projectile_collision_layers(true),
+        Mesh3d(setting.0.clone()),
+        MeshMaterial3d(setting.1.clone()),
+        LinearVelocity(vel),
+        AngularVelocity(infantry_ang.0),
+        Transform::IDENTITY.with_translation(spawn_pos),
+        ProjectileLifetime(Timer::from_seconds(
+            config.projectile.lifetime,
+            TimerMode::Once,
+        )),
+        Projectile,
+    ));
+    if let Some(id) = shot_id {
+        entity.insert(ProjectileShotId(id));
+    }
+    Some((spawn_pos, direction))
+}
+
 pub fn projectile_launch(
     mut cooldown: ResMut<ProjectileCooldown>,
     mut stats: ResMut<ProjectileStatistics>,
@@ -60,34 +109,21 @@ pub fn projectile_launch(
     cooldown.reset();
 
     stats.increase_launch();
-    let direction = (gimbal.0.rotation() * launch_offset.rotation)
-        .mul_vec3(Vec3::Y)
-        .normalize_or_zero();
-    if direction == Vec3::ZERO {
+    if spawn_17mm_projectile(
+        &mut commands,
+        &config,
+        &setting,
+        infantry.0,
+        infantry.1,
+        infantry.2,
+        gimbal.0,
+        &launch_offset,
+        None,
+    )
+    .is_none()
+    {
         return;
     }
-    let vel = infantry.1.0 + direction * config.projectile.speed;
-    commands.spawn((
-        RigidBody::Dynamic,
-        Collider::sphere(config.projectile.diameter / 2.0),
-        Mass(config.projectile.mass),
-        Friction::new(config.projectile.friction),
-        Restitution::new(0.3),
-        LinearDamping(config.projectile.linear_damping),
-        GameLayer::projectile_collision_layers(true),
-        Mesh3d(setting.0.clone()),
-        MeshMaterial3d(setting.1.clone()),
-        LinearVelocity(vel),
-        AngularVelocity(infantry.2.0),
-        Transform::IDENTITY.with_translation(
-            infantry.0.translation + (gimbal.0.rotation() * launch_offset.translation),
-        ),
-        ProjectileLifetime(Timer::from_seconds(
-            config.projectile.lifetime,
-            TimerMode::Once,
-        )),
-        Projectile,
-    ));
     request_controller_rumble(
         controller.as_deref(),
         &mut rumble_requests,

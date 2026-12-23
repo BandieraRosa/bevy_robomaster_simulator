@@ -108,8 +108,8 @@ pub struct PhysicsConfig {
 impl Default for PhysicsConfig {
     fn default() -> Self {
         Self {
-            substep_count: 8,
-            fixed_hz: 120.0,
+            substep_count: 4,
+            fixed_hz: 250.0,
         }
     }
 }
@@ -217,6 +217,22 @@ impl Default for MecanumConfig {
     }
 }
 
+fn default_single_shot_heat() -> f32 {
+    10.0
+}
+fn default_shooter_heat_limit() -> f32 {
+    240.0
+}
+fn default_shooter_cooling_value() -> f32 {
+    40.0
+}
+fn default_max_fire_frequency_hz() -> f32 {
+    20.0
+}
+fn default_fire_delay_ms() -> f32 {
+    30.0
+}
+
 #[derive(Deserialize, Reflect, Clone)]
 pub struct ProjectileConfig {
     pub lifetime: f32,
@@ -228,6 +244,16 @@ pub struct ProjectileConfig {
     pub mass: f32,
     pub friction: f32,
     pub linear_damping: f32,
+    #[serde(default = "default_single_shot_heat")]
+    pub single_shot_heat: f32,
+    #[serde(default = "default_shooter_heat_limit")]
+    pub shooter_heat_limit: f32,
+    #[serde(default = "default_shooter_cooling_value")]
+    pub shooter_cooling_value: f32,
+    #[serde(default = "default_max_fire_frequency_hz")]
+    pub max_fire_frequency_hz: f32,
+    #[serde(default = "default_fire_delay_ms")]
+    pub fire_delay_ms: f32,
     #[serde(default)]
     pub aerodynamics: ProjectileAerodynamicsConfig,
 }
@@ -369,6 +395,11 @@ impl Default for SimulationConfig {
                     mass: 0.0032,
                     friction: 1.1,
                     linear_damping: 0.0,
+                    single_shot_heat: default_single_shot_heat(),
+                    shooter_heat_limit: default_shooter_heat_limit(),
+                    shooter_cooling_value: default_shooter_cooling_value(),
+                    max_fire_frequency_hz: default_max_fire_frequency_hz(),
+                    fire_delay_ms: default_fire_delay_ms(),
                     aerodynamics: ProjectileAerodynamicsConfig::default(),
                     uav_size: 1.0,
                     uav_vel: 2.0,

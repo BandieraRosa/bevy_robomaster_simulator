@@ -266,16 +266,40 @@ impl Default for GroundTruthBatch {
 pub struct RuntimeState {
     pub timestamp_ns: u64,
     pub following: u8,
-    pub _pad: [u8; 55],
+    pub launcher_enabled: u8,
+    pub can_fire: u8,
+    pub last_reject_reason: u8,
+    pub shot_count: u32,
+    pub current_heat: f32,
+    pub heat_limit: f32,
+    pub cooling_rate: f32,
+    pub bullet_speed_mps: f32,
+    pub last_fire_time_ns: u64,
+    pub last_shot_interval_us: u32,
+    pub _pad: [u8; 20],
 }
 const _: () = assert!(size_of::<RuntimeState>() == 64);
+const _: () = assert!(std::mem::offset_of!(RuntimeState, shot_count) == 12);
+const _: () = assert!(std::mem::offset_of!(RuntimeState, current_heat) == 16);
+const _: () = assert!(std::mem::offset_of!(RuntimeState, last_fire_time_ns) == 32);
+const _: () = assert!(std::mem::offset_of!(RuntimeState, last_shot_interval_us) == 40);
 
 impl Default for RuntimeState {
     fn default() -> Self {
         Self {
             timestamp_ns: 0,
             following: 0,
-            _pad: [0; 55],
+            launcher_enabled: 0,
+            can_fire: 0,
+            last_reject_reason: 0,
+            shot_count: 0,
+            current_heat: 0.0,
+            heat_limit: 0.0,
+            cooling_rate: 0.0,
+            bullet_speed_mps: 0.0,
+            last_fire_time_ns: 0,
+            last_shot_interval_us: 0,
+            _pad: [0; 20],
         }
     }
 }

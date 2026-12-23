@@ -24,3 +24,12 @@ pub enum GameplaySystems {
     Camera,
     Cleanup,
 }
+
+#[derive(SystemSet, Clone, PartialEq, Eq, Hash, Debug)]
+pub enum FixedSimSystems {
+    StepClockAndTarget,
+    ConsumeCommands,
+    ActuateGimbal,
+    PropagateTransforms,
+    RecordTruthAndAero,
+}

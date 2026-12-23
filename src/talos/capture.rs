@@ -172,17 +172,38 @@ pub fn publish_talos_runtime_state_system(
     context: Option<Res<TalosCaptureContext>>,
     frame_stamp: Res<TalosFrameStamp>,
     following: Res<SubscribeAutoAim>,
+    exam_runtime: Option<Res<crate::exam::ExamRuntime>>,
+    exam_launcher: Option<Res<crate::exam::ExamLauncher>>,
 ) {
     let Some(ctx) = context else {
         return;
     };
 
+    let timestamp_ns = exam_runtime
+        .as_deref()
+        .map(|rt| rt.sim_ns)
+        .unwrap_or(frame_stamp.timestamp_ns);
+    let mut state = RuntimeState {
+        timestamp_ns,
+        following: u8::from(following.load(Ordering::Acquire)),
+        ..RuntimeState::default()
+    };
+    if let Some(launcher) = exam_launcher.as_deref() {
+        let now_s = exam_runtime.as_deref().map(|rt| rt.sim_s).unwrap_or(0.0);
+        state.launcher_enabled = 1;
+        state.can_fire = u8::from(launcher.can_fire_now(now_s));
+        state.last_reject_reason = launcher.last_reject_reason;
+        state.shot_count = launcher.shot_count;
+        state.current_heat = launcher.current_heat;
+        state.heat_limit = launcher.heat_limit;
+        state.cooling_rate = launcher.cooling_rate;
+        state.bullet_speed_mps = launcher.bullet_speed_mps;
+        state.last_fire_time_ns = launcher.last_fire_ns;
+        state.last_shot_interval_us = launcher.last_shot_interval_us;
+    }
+
     if let Ok(mut publisher) = ctx.publisher.lock() {
-        publisher.publish_runtime_state(RuntimeState {
-            timestamp_ns: frame_stamp.timestamp_ns,
-            following: u8::from(following.load(Ordering::Acquire)),
-            _pad: [0; 55],
-        });
+        publisher.publish_runtime_state(state);
     }
 }
 

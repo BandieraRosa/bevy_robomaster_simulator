@@ -51,8 +51,8 @@ tag_default = 0
 intensity_default = 1000.0
 
 [physics]
-fixed_hz = 120.0                # fixed physics ticks per second
-substep_count = 8               # physics substeps per fixed tick
+fixed_hz = 250.0                # fixed physics ticks per second (4.0 ms single physical clock)
+substep_count = 4               # physics substeps per fixed tick (1000 Hz solver)
 
 [vehicle]
 rotation_speed = 7.42            # rad/s - chassis rotation speed
@@ -93,6 +93,11 @@ diameter = 0.0168                # meters - RM 2027 Table 4-1 17mm projectile di
 mass = 0.0032                    # kg - RM 2027 Table 4-1 17mm projectile mass (3.2 +- 0.1 g)
 friction = 1.1                  # friction coefficient
 linear_damping = 0.0            # linear damping (set to 0 for physics-based drag below)
+single_shot_heat = 10.0         # RM 17mm heat added per shot
+shooter_heat_limit = 240.0      # RM 17mm heat pool limit
+shooter_cooling_value = 40.0    # RM 17mm cooling rate (heat/s)
+max_fire_frequency_hz = 20.0    # mechanical max fire rate (Hz -> 50 ms min launch interval)
+fire_delay_ms = 30.0            # trigger-to-muzzle firing delay (ms)
 uav_vel = 5.0
 uav_size = 0.5
 [projectile.aerodynamics]

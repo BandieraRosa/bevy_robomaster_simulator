@@ -4,7 +4,7 @@ use crate::components::{
     Controlled, InfantryChassis, InfantryGimbal, InfantryLaunchOffset, SubscribeAutoAim,
 };
 use crate::config::SimulationConfig;
-use crate::systems::{GimbalAimTarget, GimbalAimTracker, projectile_launch};
+use crate::systems::{FixedSimSystems, GimbalAimTarget, GimbalAimTracker, projectile_launch};
 use crate::talos::capture::{
     TalosCaptureContext, TalosCapturePlugin, TalosFrameStamp, advance_talos_frame_stamp,
     publish_talos_runtime_state_system,
@@ -116,8 +116,15 @@ impl Plugin for TalosPlugin {
             info!("talos ground_truth publishing disabled (exam/anti-cheat mode)");
         }
         app.add_systems(
-            Last,
+            FixedPostUpdate,
+            publish_talos_runtime_state_system
+                .after(crate::exam::exam_launcher_step)
+                .run_if(resource_exists::<crate::exam::ExamLauncher>),
+        );
+        app.add_systems(
+            FixedUpdate,
             process_subscription
+                .in_set(FixedSimSystems::ConsumeCommands)
                 .run_if(|enabled: Res<SubscribeAutoAim>| enabled.load(Ordering::Acquire)),
         );
     }
@@ -125,6 +132,7 @@ impl Plugin for TalosPlugin {
 
 fn process_subscription(
     context: Option<Res<ShmSubscriberRes>>,
+    mut exam_launcher: Option<ResMut<crate::exam::ExamLauncher>>,
     mut commands: Commands,
     gimbal: Single<
         (Entity, Option<&mut GimbalAimTracker>),
@@ -146,10 +154,15 @@ fn process_subscription(
     };
     // No solution from the solver: drop the target so the PID loop stops driving.
     if cmd.distance_m == -1.0 {
+        if let Some(launcher) = exam_launcher.as_deref_mut() {
+            launcher.set_fire_intent(false);
+        }
         commands.entity(gimbal_entity).remove::<GimbalAimTracker>();
         return;
     }
-    if cmd.fire_advice == 1 {
+    if let Some(launcher) = exam_launcher.as_deref_mut() {
+        launcher.set_fire_intent(cmd.fire_advice == 1);
+    } else if cmd.fire_advice == 1 {
         commands.queue(|w: &mut World| {
             w.run_system_once(projectile_launch).unwrap();
         });
