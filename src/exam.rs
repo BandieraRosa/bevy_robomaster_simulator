@@ -1,7 +1,10 @@
 use crate::capture::{CaptureSource, IMAGE_HEIGHT, IMAGE_WIDTH, compute_camera_intrinsics};
 use crate::components::{CameraMode, FollowingType};
 use crate::config::SimulationConfig;
-use crate::robomaster::prelude::{Armor, ArmorParts, MarkerData};
+use crate::robomaster::prelude::{
+    Armor, ArmorParts, MarkerData, RM2027_MIN_DETECTION_INTERVAL_S,
+    RM2027_MIN_IMPACT_NORMAL_SPEED_MPS,
+};
 use crate::statistic::ProjectileStatistics;
 use crate::talos::capture::{TalosFrameStamp, advance_talos_frame_stamp};
 use bevy::app::AppExit;
@@ -418,6 +421,11 @@ struct TruthMeta {
     target_number: u8,
     strike_half_width_m: f64,
     strike_half_height_m: f64,
+    core_half_width_m: f64,
+    core_half_height_m: f64,
+    min_impact_normal_speed_mps: f64,
+    min_detection_interval_s: f64,
+    bullet_speed_mps: f64,
     plates_local: Vec<TruthPlateLocal>,
 }
 
@@ -425,6 +433,8 @@ struct TruthMeta {
 struct BevyStatsFile {
     launches: u32,
     accurate_hits: u32,
+    low_vn_rejected: u32,
+    cooldown_rejected: u32,
 }
 
 fn meta_path_for(truth_path: &Path) -> PathBuf {
@@ -632,7 +642,12 @@ fn exam_record_truth(
                     target_color: 1,
                     target_number: 2,
                     strike_half_width_m: 0.0675,
-                    strike_half_height_m: 0.028,
+                    strike_half_height_m: 0.0625,
+                    core_half_width_m: 0.0675,
+                    core_half_height_m: 0.028,
+                    min_impact_normal_speed_mps: RM2027_MIN_IMPACT_NORMAL_SPEED_MPS as f64,
+                    min_detection_interval_s: RM2027_MIN_DETECTION_INTERVAL_S,
+                    bullet_speed_mps: sim_config.projectile.speed as f64,
                     plates_local: plates,
                 };
                 let mp = meta_path_for(truth_path);
@@ -695,13 +710,20 @@ fn exam_record_truth(
                 let stats_json = serde_json::to_string_pretty(&BevyStatsFile {
                     launches: stats.launch_count,
                     accurate_hits: stats.accurate_count,
+                    low_vn_rejected: stats.low_vn_rejected_count,
+                    cooldown_rejected: stats.cooldown_rejected_count,
                 })
                 .expect("failed to serialize bevy stats");
                 let _ = fs::write(&sp, stats_json + "\n");
             }
             info!(
-                "[exam-bevy] finished scenario={} sim_s={:.3} bevy_launches={} bevy_hits={}",
-                cfg.scenario.id, runtime.sim_s, stats.launch_count, stats.accurate_count
+                "[exam-bevy] finished scenario={} sim_s={:.3} bevy_launches={} bevy_hits={} low_vn_rej={} cooldown_rej={}",
+                cfg.scenario.id,
+                runtime.sim_s,
+                stats.launch_count,
+                stats.accurate_count,
+                stats.low_vn_rejected_count,
+                stats.cooldown_rejected_count
             );
             runtime.finished = true;
             app_exit.write(AppExit::Success);

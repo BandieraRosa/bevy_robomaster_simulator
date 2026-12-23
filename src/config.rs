@@ -246,8 +246,8 @@ impl Default for ProjectileAerodynamicsConfig {
             enabled: true,
             // kg/m^3 - air density at sea level (15°C)
             air_density: 1.225,
-            // Drag coefficient for a smooth sphere, typical Re for 17mm @ ~25m/s.
-            drag_coefficient: 0.47,
+            // Drag coefficient tuned for 16.8mm / 3.2g sphere -> k/m = 0.0200.
+            drag_coefficient: 0.4714,
             // m/s - wind velocity in world coordinates.
             wind: [0.0, 0.0, 0.0],
         }
@@ -363,10 +363,10 @@ impl Default for SimulationConfig {
                 mecanum: MecanumConfig::default(),
                 projectile: ProjectileConfig {
                     lifetime: 5.0,
-                    speed: 25.0,
+                    speed: 22.0,
                     cooldown: 0.1,
-                    diameter: 0.017,
-                    mass: 0.017,
+                    diameter: 0.0168,
+                    mass: 0.0032,
                     friction: 1.1,
                     linear_damping: 0.0,
                     aerodynamics: ProjectileAerodynamicsConfig::default(),
