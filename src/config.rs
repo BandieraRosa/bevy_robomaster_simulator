@@ -108,7 +108,7 @@ pub struct PhysicsConfig {
 impl Default for PhysicsConfig {
     fn default() -> Self {
         Self {
-            substep_count: 4,
+            substep_count: 1,
             fixed_hz: 1000.0,
         }
     }

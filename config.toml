@@ -18,9 +18,9 @@ enabled = true
 
 [render]
 # Expensive on large scenes; disable for higher FPS.
-shadows = true
+shadows = false
 # Main on-screen camera anti-aliasing.
-main_camera_fxaa = true
+main_camera_fxaa = false
 # Enables Apple's MetalFX temporal scaler for color 3D cameras on macOS.
 metalfx_temporal = true
 # Enables MetalFX frame interpolation after temporal upscaling.
@@ -58,7 +58,7 @@ intensity_default = 1000.0
 
 [physics]
 fixed_hz = 1000.0               # decoupled fixed physics ticks per second (1.0 ms physics step)
-substep_count = 4               # physics substeps per fixed tick (4000 Hz Avian solver)
+substep_count = 1               # 1000 Hz Avian solver (avoids 4x redundant overhead)
 
 [vehicle]
 rotation_speed = 7.42            # rad/s - chassis rotation speed

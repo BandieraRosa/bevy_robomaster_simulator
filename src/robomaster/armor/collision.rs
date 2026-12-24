@@ -112,8 +112,8 @@ pub fn compute_substep_impact(
 /// compute ToI from the previous tick `[step_end_s - 2*dt, step_end_s - dt]` if available.
 #[allow(clippy::too_many_arguments)]
 fn compute_substep_impact_with_history(
-    prev: Option<ProjectilePreStep>,
-    curr: ProjectilePreStep,
+    prev: Option<(Vec3, Vec3)>,
+    curr: (Vec3, Vec3),
     plate_center_end: Vec3,
     v_plate: Vec3,
     outward_normal: Vec3,
@@ -124,18 +124,16 @@ fn compute_substep_impact_with_history(
     let n = outward_normal.normalize_or_zero();
     let dt_f32 = step_dt_s as f32;
     let c_start_curr = plate_center_end - v_plate * dt_f32;
-    let d0_curr = (curr.pos - c_start_curr).dot(n) - projectile_radius_m;
+    let d0_curr = (curr.0 - c_start_curr).dot(n) - projectile_radius_m;
     if d0_curr <= 1e-4
-        && let Some(prev_st) = prev
+        && let Some((prev_pos, prev_vel)) = prev
     {
-        let c_end_prev = c_start_curr;
-        let c_start_prev = c_end_prev - v_plate * dt_f32;
-        let d0_prev = (prev_st.pos - c_start_prev).dot(n) - projectile_radius_m;
-        if d0_prev > 1e-4 {
+        let c_start_prev = c_start_curr - v_plate * dt_f32;
+        if (prev_pos - c_start_prev).dot(n) - projectile_radius_m > 1e-4 {
             return compute_substep_impact(
-                prev_st.pos,
-                prev_st.vel,
-                c_end_prev,
+                prev_pos,
+                prev_vel,
+                c_start_curr,
                 v_plate,
                 outward_normal,
                 projectile_radius_m,
@@ -145,8 +143,8 @@ fn compute_substep_impact_with_history(
         }
     }
     compute_substep_impact(
-        curr.pos,
-        curr.vel,
+        curr.0,
+        curr.1,
         plate_center_end,
         v_plate,
         outward_normal,
@@ -174,69 +172,41 @@ pub fn evaluate_armor_impact(
     ArmorImpactOutcome::Accepted
 }
 
-#[derive(Copy, Clone, Debug)]
-struct ProjectilePreStep {
-    pos: Vec3,
-    vel: Vec3,
-}
-
-#[derive(Copy, Clone, Debug)]
-struct ProjectileHistory {
-    prev: Option<ProjectilePreStep>,
-    curr: ProjectilePreStep,
-}
-
 #[derive(Resource, Default)]
-struct ProjectilePreStepStates(HashMap<Entity, ProjectileHistory>);
-
-#[derive(Resource, Default)]
-struct PhysicsStepClock {
+struct ArmorCollisionState {
+    projectiles: HashMap<Entity, (Option<(Vec3, Vec3)>, (Vec3, Vec3))>,
     step_end_s: f64,
     step_dt_s: f64,
+    cooldowns: HashMap<Entity, f64>,
+    consumed: HashSet<Entity>,
 }
 
-#[derive(Resource, Default)]
-struct ArmorHitCooldowns(HashMap<Entity, f64>);
-
-#[derive(Resource, Default)]
-struct ConsumedArmorProjectiles(HashSet<Entity>);
-
 fn record_projectile_pre_step_state(
-    mut cache: ResMut<ProjectilePreStepStates>,
-    mut step_clock: ResMut<PhysicsStepClock>,
+    mut state: ResMut<ArmorCollisionState>,
     time: Res<Time>,
     exam_runtime: Option<Res<ExamRuntime>>,
     projectiles: Query<(Entity, &Position, &LinearVelocity), With<Projectile>>,
 ) {
-    step_clock.step_dt_s = time.delta_secs_f64();
-    step_clock.step_end_s = exam_runtime
+    state.step_dt_s = time.delta_secs_f64();
+    state.step_end_s = exam_runtime
         .as_deref()
         .filter(|rt| rt.started)
         .map(|rt| rt.sim_s)
         .unwrap_or_else(|| time.elapsed_secs_f64());
 
-    let mut next = HashMap::with_capacity(cache.0.len());
+    let mut next = HashMap::with_capacity(state.projectiles.len());
     for (entity, pos, vel) in &projectiles {
-        let prev = cache.0.get(&entity).map(|h| h.curr);
-        next.insert(
-            entity,
-            ProjectileHistory {
-                prev,
-                curr: ProjectilePreStep {
-                    pos: pos.0,
-                    vel: vel.0,
-                },
-            },
-        );
+        let prev = state.projectiles.get(&entity).map(|h| h.1);
+        next.insert(entity, (prev, (pos.0, vel.0)));
     }
-    cache.0 = next;
+    state.projectiles = next;
 }
 
 fn cleanup_consumed_armor_projectiles(
-    mut consumed: ResMut<ConsumedArmorProjectiles>,
+    mut state: ResMut<ArmorCollisionState>,
     projectiles: Query<(), With<Projectile>>,
 ) {
-    consumed.0.retain(|entity| projectiles.contains(*entity));
+    state.consumed.retain(|entity| projectiles.contains(*entity));
 }
 
 fn find_armor_root(
@@ -315,10 +285,7 @@ fn handle_armor_collision(
     event: On<CollisionStart>,
     mut commands: Commands,
     mut stats: ResMut<ProjectileStatistics>,
-    mut cooldowns: ResMut<ArmorHitCooldowns>,
-    mut consumed_projectiles: ResMut<ConsumedArmorProjectiles>,
-    pre_step_states: Res<ProjectilePreStepStates>,
-    step_clock: Res<PhysicsStepClock>,
+    mut state: ResMut<ArmorCollisionState>,
     collisions: Collisions,
     time: Res<Time>,
     sim_config: Option<Res<SimulationConfig>>,
@@ -343,7 +310,7 @@ fn handle_armor_collision(
         return;
     }
 
-    if !consumed_projectiles.0.insert(projectile_entity) {
+    if !state.consumed.insert(projectile_entity) {
         return;
     }
     // Disable collision events for this projectile so it only evaluates once.
@@ -400,26 +367,25 @@ fn handle_armor_collision(
         _ => Vec3::ZERO,
     };
 
-    let (prev_state, curr_state) = match pre_step_states.0.get(&projectile_entity) {
-        Some(hist) => (hist.prev, hist.curr),
+    let (prev_state, curr_state) = match state.projectiles.get(&projectile_entity) {
+        Some(&(prev, curr)) => (prev, curr),
         None => (
             None,
-            ProjectilePreStep {
-                pos: q
-                    .globals
+            (
+                q.globals
                     .get(projectile_entity)
                     .map(|tf| tf.translation())
                     .unwrap_or(plate_center_end),
-                vel: proj_vel.0,
-            },
+                proj_vel.0,
+            ),
         ),
     };
     let radius_m = sim_config
         .as_deref()
         .map(|c| c.projectile.diameter * 0.5)
         .unwrap_or(RM2027_DEFAULT_PROJECTILE_RADIUS_M);
-    let step_end_s = if step_clock.step_dt_s > 0.0 {
-        step_clock.step_end_s
+    let step_end_s = if state.step_dt_s > 0.0 {
+        state.step_end_s
     } else {
         exam_runtime
             .as_deref()
@@ -427,8 +393,8 @@ fn handle_armor_collision(
             .map(|rt| rt.sim_s)
             .unwrap_or_else(|| time.elapsed_secs_f64())
     };
-    let step_dt_s = if step_clock.step_dt_s > 0.0 {
-        step_clock.step_dt_s
+    let step_dt_s = if state.step_dt_s > 0.0 {
+        state.step_dt_s
     } else {
         time.delta_secs_f64()
     };
@@ -472,11 +438,11 @@ fn handle_armor_collision(
     let outcome = evaluate_armor_impact(
         geom.v_n,
         geom.t_hit_s,
-        cooldowns.0.get(&plate_entity).copied(),
+        state.cooldowns.get(&plate_entity).copied(),
     );
     let (hit, outcome_str) = match outcome {
         ArmorImpactOutcome::Accepted => {
-            cooldowns.0.insert(plate_entity, geom.t_hit_s);
+            state.cooldowns.insert(plate_entity, geom.t_hit_s);
             stats.increase_accurate();
             (true, "accepted")
         }
@@ -519,10 +485,7 @@ pub(super) struct ArmorCollisionPlugin;
 
 impl Plugin for ArmorCollisionPlugin {
     fn build(&self, app: &mut bevy::app::App) {
-        app.init_resource::<ProjectilePreStepStates>()
-            .init_resource::<PhysicsStepClock>()
-            .init_resource::<ArmorHitCooldowns>()
-            .init_resource::<ConsumedArmorProjectiles>()
+        app.init_resource::<ArmorCollisionState>()
             .add_systems(
                 PhysicsSchedule,
                 record_projectile_pre_step_state
@@ -623,14 +586,8 @@ mod tests {
         let dt = 0.004_f64;
         // Tick [3.381, 3.385]: ball is already clamped onto the front face (d0_curr = 0.0).
         // Tick [3.377, 3.381]: ball started 0.053 m before the face moving at 22 m/s -> tau = 2.409 ms -> t_hit = 3.379409 s.
-        let prev = ProjectilePreStep {
-            pos: Vec3::new(0.0, 0.0, 0.0084 + 0.053),
-            vel: Vec3::new(0.0, 0.0, -22.0),
-        };
-        let curr = ProjectilePreStep {
-            pos: Vec3::new(0.0, 0.0, 0.0084),
-            vel: Vec3::new(0.0, 0.0, -22.0),
-        };
+        let prev = (Vec3::new(0.0, 0.0, 0.0084 + 0.053), Vec3::new(0.0, 0.0, -22.0));
+        let curr = (Vec3::new(0.0, 0.0, 0.0084), Vec3::new(0.0, 0.0, -22.0));
         let g = compute_substep_impact_with_history(
             Some(prev),
             curr,

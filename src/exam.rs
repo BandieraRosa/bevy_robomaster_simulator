@@ -70,150 +70,93 @@ pub struct ExamTarget;
 #[derive(Component)]
 pub struct ControlledVisualRoot;
 
-fn default_id() -> String {
-    "s3_default".to_string()
-}
-fn default_mode() -> String {
-    "s3_variable_spin".to_string()
-}
-fn default_duration_s() -> f64 {
-    20.0
-}
-fn default_base_distance_m() -> f64 {
-    3.0
-}
-fn default_one() -> f64 {
-    1.0
-}
-fn default_x_limit() -> f64 {
-    0.52
-}
-fn default_y_limit() -> f64 {
-    0.42
-}
-fn default_static_duration() -> f64 {
-    5.0
-}
-fn default_s1_x_amp() -> f64 {
-    0.50
-}
-fn default_s1_x_period() -> f64 {
-    3.5
-}
-fn default_s1_y_amp() -> f64 {
-    0.25
-}
-fn default_s1_y_period() -> f64 {
-    6.0
-}
-fn default_s2_spin_rate() -> f64 {
-    4.0
-}
-fn default_s2_x_amp() -> f64 {
-    0.35
-}
-fn default_s2_x_period() -> f64 {
-    4.0
-}
-fn default_s2_y_amp() -> f64 {
-    0.15
-}
-fn default_s2_y_period() -> f64 {
-    5.5
-}
-fn default_s3_spin_min() -> f64 {
-    -1.2
-}
-fn default_s3_spin_max() -> f64 {
-    7.2
-}
-
 #[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
 pub struct ExamScenario {
-    #[serde(default = "default_id")]
     pub id: String,
-    #[serde(default = "default_mode")]
     pub mode: String,
-    #[serde(default = "default_duration_s")]
     pub duration_s: f64,
-    #[serde(default = "default_base_distance_m")]
     pub base_distance_m: f64,
-    #[serde(default)]
     pub origin_offset_xyz: [f64; 3],
-    #[serde(default)]
     pub phase_offset_s: f64,
-    #[serde(default)]
     pub initial_spin_rad: f64,
-    #[serde(default = "default_one")]
     pub spin_dir: f64,
-    #[serde(default = "default_one")]
     pub x_scale: f64,
-    #[serde(default = "default_one")]
     pub y_scale: f64,
-    #[serde(default = "default_x_limit")]
     pub x_limit_m: f64,
-    #[serde(default = "default_y_limit")]
     pub y_limit_m: f64,
-    #[serde(default = "default_static_duration")]
     pub static_duration_s: f64,
-    #[serde(default = "default_one")]
     pub ramp_duration_s: f64,
-    #[serde(default = "default_s1_x_amp")]
     pub s1_x_amp_m: f64,
-    #[serde(default = "default_s1_x_period")]
     pub s1_x_period_s: f64,
-    #[serde(default = "default_s1_y_amp")]
     pub s1_y_amp_m: f64,
-    #[serde(default = "default_s1_y_period")]
     pub s1_y_period_s: f64,
-    #[serde(default = "default_s2_spin_rate")]
     pub s2_spin_rate_rad_s: f64,
-    #[serde(default = "default_s2_x_amp")]
     pub s2_x_amp_m: f64,
-    #[serde(default = "default_s2_x_period")]
     pub s2_x_period_s: f64,
-    #[serde(default = "default_s2_y_amp")]
     pub s2_y_amp_m: f64,
-    #[serde(default = "default_s2_y_period")]
     pub s2_y_period_s: f64,
-    #[serde(default = "default_s3_spin_min")]
     pub s3_spin_min_rad_s: f64,
-    #[serde(default = "default_s3_spin_max")]
     pub s3_spin_max_rad_s: f64,
-    #[serde(default = "default_one")]
     pub s3_spin_scale: f64,
-    #[serde(default)]
     pub max_speed_mps: Option<f64>,
-    #[serde(default)]
     pub max_accel_mps2: Option<f64>,
-    #[serde(default)]
     pub max_angular_accel_radps2: Option<f64>,
-    #[serde(default)]
     pub actuator_tau_s: Option<f64>,
 }
 
-#[derive(Debug, Copy, Clone)]
-pub struct ChassisLimits {
-    pub max_speed_mps: f64,
-    pub max_accel_mps2: f64,
-    pub max_angular_accel_radps2: f64,
-    pub actuator_tau_s: f64,
+impl Default for ExamScenario {
+    fn default() -> Self {
+        Self {
+            id: "s3_default".to_string(),
+            mode: "s3_variable_spin".to_string(),
+            duration_s: 20.0,
+            base_distance_m: 3.0,
+            origin_offset_xyz: [0.0; 3],
+            phase_offset_s: 0.0,
+            initial_spin_rad: 0.0,
+            spin_dir: 1.0,
+            x_scale: 1.0,
+            y_scale: 1.0,
+            x_limit_m: 0.52,
+            y_limit_m: 0.42,
+            static_duration_s: 5.0,
+            ramp_duration_s: 1.0,
+            s1_x_amp_m: 0.50,
+            s1_x_period_s: 3.5,
+            s1_y_amp_m: 0.25,
+            s1_y_period_s: 6.0,
+            s2_spin_rate_rad_s: 4.0,
+            s2_x_amp_m: 0.35,
+            s2_x_period_s: 4.0,
+            s2_y_amp_m: 0.15,
+            s2_y_period_s: 5.5,
+            s3_spin_min_rad_s: -1.2,
+            s3_spin_max_rad_s: 7.2,
+            s3_spin_scale: 1.0,
+            max_speed_mps: None,
+            max_accel_mps2: None,
+            max_angular_accel_radps2: None,
+            actuator_tau_s: None,
+        }
+    }
 }
 
 impl ExamScenario {
-    pub fn chassis_limits(&self) -> ChassisLimits {
+    /// Returns `(max_speed_mps, max_accel_mps2, max_angular_accel_radps2, actuator_tau_s)`.
+    pub fn chassis_limits(&self) -> (f64, f64, f64, f64) {
         let (v, a, alpha, tau) = match self.mode.as_str() {
             "s1_static_linear" => (1.5, 2.5, 0.0, 0.050),
             "s2_steady_spin" => (1.2, 2.5, 6.0, 0.050),
             "s3_variable_spin" => (2.0, 3.5, 6.0, 0.050),
             other => panic!("Unsupported exam scenario mode: {other}"),
         };
-        ChassisLimits {
-            max_speed_mps: self.max_speed_mps.unwrap_or(v).max(0.05),
-            max_accel_mps2: self.max_accel_mps2.unwrap_or(a).max(0.1),
-            max_angular_accel_radps2: self.max_angular_accel_radps2.unwrap_or(alpha).max(0.0),
-            actuator_tau_s: self.actuator_tau_s.unwrap_or(tau).max(1e-4),
-        }
+        (
+            self.max_speed_mps.unwrap_or(v).max(0.05),
+            self.max_accel_mps2.unwrap_or(a).max(0.1),
+            self.max_angular_accel_radps2.unwrap_or(alpha).max(0.0),
+            self.actuator_tau_s.unwrap_or(tau).max(1e-4),
+        )
     }
 }
 
@@ -264,11 +207,12 @@ impl ExamConfig {
     }
 
     pub fn target_pos_aim(&self, t: f64) -> Vec3 {
-        let m = desired_motion_ref(&self.scenario, t);
-        let x_aim = self.scenario.origin_offset_xyz[0] + m.x_ref;
-        let y_aim = self.scenario.base_distance_m + self.scenario.origin_offset_xyz[1] + m.y_ref;
-        let z_aim = EXAM_TARGET_ROOT_Y_BEVY as f64 + self.scenario.origin_offset_xyz[2];
-        Vec3::new(x_aim as f32, y_aim as f32, z_aim as f32)
+        let ((x_ref, _, _), (y_ref, _, _), _) = desired_motion_ref(&self.scenario, t);
+        Vec3::new(
+            (self.scenario.origin_offset_xyz[0] + x_ref) as f32,
+            (self.scenario.base_distance_m + self.scenario.origin_offset_xyz[1] + y_ref) as f32,
+            (EXAM_TARGET_ROOT_Y_BEVY as f64 + self.scenario.origin_offset_xyz[2]) as f32,
+        )
     }
 
     pub fn target_pos_bevy(&self, t: f64) -> Vec3 {
@@ -281,115 +225,114 @@ impl ExamConfig {
 }
 
 #[inline]
-fn clamp(value: f64, lower: f64, upper: f64) -> f64 {
-    value.max(lower).min(upper)
+fn smoothstep_derivs(t: f64, duration_s: f64) -> (f64, f64, f64) {
+    let dur = duration_s.max(1e-3);
+    let u = t / dur;
+    if u <= 0.0 {
+        return (0.0, 0.0, 0.0);
+    }
+    if u >= 1.0 {
+        return (1.0, 0.0, 0.0);
+    }
+    (
+        u * u * (3.0 - 2.0 * u),
+        6.0 * u * (1.0 - u) / dur,
+        6.0 * (1.0 - 2.0 * u) / (dur * dur),
+    )
 }
 
 #[inline]
-fn smoothstep_and_deriv(value: f64, duration_s: f64) -> (f64, f64) {
-    if value <= 0.0 {
-        return (0.0, 0.0);
-    }
-    if value >= 1.0 {
-        return (1.0, 0.0);
-    }
-    let s = value * value * (3.0 - 2.0 * value);
-    let ds = 6.0 * value * (1.0 - value) / duration_s.max(1e-3);
-    (s, ds)
+fn ramped_axis(
+    (s, ds, d2s): (f64, f64, f64),
+    scale: f64,
+    lim: f64,
+    p_raw: f64,
+    v_raw: f64,
+    a_raw: f64,
+) -> (f64, f64, f64) {
+    (
+        (s * scale * p_raw).clamp(-lim, lim),
+        scale * (ds * p_raw + s * v_raw),
+        scale * (d2s * p_raw + 2.0 * ds * v_raw + s * a_raw),
+    )
 }
 
-#[derive(Debug, Copy, Clone)]
-pub struct MotionRef {
-    pub x_ref: f64,
-    pub y_ref: f64,
-    pub vx_ff: f64,
-    pub vy_ff: f64,
-    pub omega_ref: f64,
-}
-
-/// Smooth analytical reference trajectory in `W_aim` (no pulse discontinuities).
-pub fn desired_motion_ref(cfg: &ExamScenario, t: f64) -> MotionRef {
+/// Smooth analytical reference `((x, vx, ax), (y, vy, ay), (omega, alpha))` in `W_aim`.
+pub fn desired_motion_ref(cfg: &ExamScenario, t: f64) -> ((f64, f64, f64), (f64, f64, f64), (f64, f64)) {
     let ts = t + cfg.phase_offset_s;
     let ramp_s = cfg.ramp_duration_s.max(1e-3);
-    let spin_dir = cfg.spin_dir;
-    let x_lim = cfg.x_limit_m;
-    let y_lim = cfg.y_limit_m;
-    let x_scale = cfg.x_scale;
-    let y_scale = cfg.y_scale;
 
     match cfg.mode.as_str() {
         "s1_static_linear" => {
             if t < cfg.static_duration_s {
-                return MotionRef {
-                    x_ref: 0.0,
-                    y_ref: 0.0,
-                    vx_ff: 0.0,
-                    vy_ff: 0.0,
-                    omega_ref: 0.0,
-                };
+                return ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0));
             }
             let tm = t - cfg.static_duration_s;
-            let (s, ds) = smoothstep_and_deriv(tm / ramp_s, ramp_s);
+            let ss = smoothstep_derivs(tm, ramp_s);
+            let ph = tm + cfg.phase_offset_s;
             let wx = 2.0 * PI / cfg.s1_x_period_s;
             let wy = 2.0 * PI / cfg.s1_y_period_s;
-            let ph = tm + cfg.phase_offset_s;
-            let x_raw = cfg.s1_x_amp_m * (wx * ph).sin();
-            let vx_raw = cfg.s1_x_amp_m * wx * (wx * ph).cos();
-            let y_raw = cfg.s1_y_amp_m * (wy * ph).sin();
-            let vy_raw = cfg.s1_y_amp_m * wy * (wy * ph).cos();
-            MotionRef {
-                x_ref: clamp(s * x_scale * x_raw, -x_lim, x_lim),
-                y_ref: clamp(s * y_scale * y_raw, -y_lim, y_lim),
-                vx_ff: x_scale * (ds * x_raw + s * vx_raw),
-                vy_ff: y_scale * (ds * y_raw + s * vy_raw),
-                omega_ref: 0.0,
-            }
+            let px = cfg.s1_x_amp_m * (wx * ph).sin();
+            let py = cfg.s1_y_amp_m * (wy * ph).sin();
+            (
+                ramped_axis(ss, cfg.x_scale, cfg.x_limit_m, px, cfg.s1_x_amp_m * wx * (wx * ph).cos(), -wx * wx * px),
+                ramped_axis(ss, cfg.y_scale, cfg.y_limit_m, py, cfg.s1_y_amp_m * wy * (wy * ph).cos(), -wy * wy * py),
+                (0.0, 0.0),
+            )
         }
         "s2_steady_spin" => {
-            let (s, ds) = smoothstep_and_deriv(t / ramp_s, ramp_s);
+            let ss = smoothstep_derivs(t, ramp_s);
             let wx = 2.0 * PI / cfg.s2_x_period_s;
             let wy = 2.0 * PI / cfg.s2_y_period_s;
-            let x_raw = cfg.s2_x_amp_m * (wx * ts).sin();
-            let vx_raw = cfg.s2_x_amp_m * wx * (wx * ts).cos();
-            let y_raw = cfg.s2_y_amp_m * (wy * ts + 0.8).sin();
-            let vy_raw = cfg.s2_y_amp_m * wy * (wy * ts + 0.8).cos();
-            MotionRef {
-                x_ref: clamp(s * x_scale * x_raw, -x_lim, x_lim),
-                y_ref: clamp(s * y_scale * y_raw, -y_lim, y_lim),
-                vx_ff: x_scale * (ds * x_raw + s * vx_raw),
-                vy_ff: y_scale * (ds * y_raw + s * vy_raw),
-                omega_ref: spin_dir * cfg.s2_spin_rate_rad_s,
-            }
+            let px = cfg.s2_x_amp_m * (wx * ts).sin();
+            let py = cfg.s2_y_amp_m * (wy * ts + 0.8).sin();
+            (
+                ramped_axis(ss, cfg.x_scale, cfg.x_limit_m, px, cfg.s2_x_amp_m * wx * (wx * ts).cos(), -wx * wx * px),
+                ramped_axis(ss, cfg.y_scale, cfg.y_limit_m, py, cfg.s2_y_amp_m * wy * (wy * ts + 0.8).cos(), -wy * wy * py),
+                (cfg.spin_dir * cfg.s2_spin_rate_rad_s, 0.0),
+            )
         }
         "s3_variable_spin" => {
-            let (s, ds) = smoothstep_and_deriv(t / ramp_s, ramp_s);
-            let wx1 = 2.0 * PI / 3.4;
-            let wx2 = 2.0 * PI / 1.9;
-            let wy1 = 2.0 * PI / 4.5;
-            let wy2 = 2.0 * PI / 2.3;
-            let x_raw = 0.38 * (wx1 * ts).sin() + 0.10 * (wx2 * ts + 0.7).sin();
-            let vx_raw = 0.38 * wx1 * (wx1 * ts).cos() + 0.10 * wx2 * (wx2 * ts + 0.7).cos();
-            let y_raw = 0.24 * (wy1 * ts + 1.1).sin() + 0.08 * (wy2 * ts + 2.2).sin();
-            let vy_raw = 0.24 * wy1 * (wy1 * ts + 1.1).cos() + 0.08 * wy2 * (wy2 * ts + 2.2).cos();
-            let raw_spin = 3.6
-                + 2.1 * (2.0 * PI * ts / 3.6).sin()
-                + 1.4 * (2.0 * PI * ts / 1.9 + 0.8).sin();
-            let spin_v =
-                cfg.s3_spin_scale * clamp(raw_spin, cfg.s3_spin_min_rad_s, cfg.s3_spin_max_rad_s);
-            MotionRef {
-                x_ref: clamp(s * x_scale * x_raw, -x_lim, x_lim),
-                y_ref: clamp(s * y_scale * y_raw, -y_lim, y_lim),
-                vx_ff: x_scale * (ds * x_raw + s * vx_raw),
-                vy_ff: y_scale * (ds * y_raw + s * vy_raw),
-                omega_ref: spin_dir * spin_v,
-            }
+            let ss = smoothstep_derivs(t, ramp_s);
+            let (wx1, wx2) = (2.0 * PI / 3.4, 2.0 * PI / 1.9);
+            let (wy1, wy2) = (2.0 * PI / 4.5, 2.0 * PI / 2.3);
+            let (ws1, ws2) = (2.0 * PI / 3.6, 2.0 * PI / 1.9);
+            let (px1, px2) = (0.38 * (wx1 * ts).sin(), 0.10 * (wx2 * ts + 0.7).sin());
+            let (py1, py2) = (0.24 * (wy1 * ts + 1.1).sin(), 0.08 * (wy2 * ts + 2.2).sin());
+            let raw_spin = 3.6 + 2.1 * (ws1 * ts).sin() + 1.4 * (ws2 * ts + 0.8).sin();
+            let raw_alpha = 2.1 * ws1 * (ws1 * ts).cos() + 1.4 * ws2 * (ws2 * ts + 0.8).cos();
+            let clamped = raw_spin.clamp(cfg.s3_spin_min_rad_s, cfg.s3_spin_max_rad_s);
+            let alpha_ff = if raw_spin > cfg.s3_spin_min_rad_s && raw_spin < cfg.s3_spin_max_rad_s {
+                cfg.spin_dir * cfg.s3_spin_scale * raw_alpha
+            } else {
+                0.0
+            };
+            (
+                ramped_axis(
+                    ss,
+                    cfg.x_scale,
+                    cfg.x_limit_m,
+                    px1 + px2,
+                    0.38 * wx1 * (wx1 * ts).cos() + 0.10 * wx2 * (wx2 * ts + 0.7).cos(),
+                    -wx1 * wx1 * px1 - wx2 * wx2 * px2,
+                ),
+                ramped_axis(
+                    ss,
+                    cfg.y_scale,
+                    cfg.y_limit_m,
+                    py1 + py2,
+                    0.24 * wy1 * (wy1 * ts + 1.1).cos() + 0.08 * wy2 * (wy2 * ts + 2.2).cos(),
+                    -wy1 * wy1 * py1 - wy2 * wy2 * py2,
+                ),
+                (cfg.spin_dir * cfg.s3_spin_scale * clamped, alpha_ff),
+            )
         }
         other => panic!("Unsupported exam scenario mode: {other}"),
     }
 }
 
-/// 2nd-order Newtonian RM infantry chassis integrator with generalized friction-circle coupling,
-/// first-order motor torque lag, and soft lookahead braking.
+/// 2nd-order Newtonian RM infantry chassis integrator with acceleration feedforward,
+/// generalized friction-circle coupling, first-order motor torque lag, and soft lookahead braking.
 #[derive(Debug, Copy, Clone)]
 pub struct ExamChassisState {
     pub x: f64,
@@ -405,20 +348,20 @@ pub struct ExamChassisState {
 
 impl ExamChassisState {
     pub fn new(cfg: &ExamScenario) -> Self {
-        let r0 = desired_motion_ref(cfg, 0.0);
-        let init_omega = match cfg.mode.as_str() {
-            "s2_steady_spin" | "s3_variable_spin" => r0.omega_ref,
+        let ((x, vx, _), (y, vy, _), (omega_ref, _)) = desired_motion_ref(cfg, 0.0);
+        let omega = match cfg.mode.as_str() {
+            "s2_steady_spin" | "s3_variable_spin" => omega_ref,
             _ => 0.0,
         };
         Self {
-            x: r0.x_ref,
-            y: r0.y_ref,
-            vx: r0.vx_ff,
-            vy: r0.vy_ff,
+            x,
+            y,
+            vx,
+            vy,
             ax: 0.0,
             ay: 0.0,
             yaw: cfg.initial_spin_rad,
-            omega: init_omega,
+            omega,
             alpha: 0.0,
         }
     }
@@ -436,59 +379,48 @@ impl ExamChassisState {
             return;
         }
         if cfg.mode == "s1_static_linear" && t < cfg.static_duration_s {
-            self.x = 0.0;
-            self.y = 0.0;
-            self.vx = 0.0;
-            self.vy = 0.0;
-            self.ax = 0.0;
-            self.ay = 0.0;
-            self.omega = 0.0;
-            self.alpha = 0.0;
+            *self = Self { yaw: self.yaw, ..Self::new(cfg) };
             return;
         }
 
-        let limits = cfg.chassis_limits();
-        let r = desired_motion_ref(cfg, t);
+        let (v_max, a_max, alpha_max, tau) = cfg.chassis_limits();
+        let ((x_ref, vx_ref, ax_ref), (y_ref, vy_ref, ay_ref), (omega_ref, alpha_ref)) =
+            desired_motion_ref(cfg, t);
 
-        let mut v_des_x = r.vx_ff + 2.5 * (r.x_ref - self.x);
-        let mut v_des_y = r.vy_ff + 2.5 * (r.y_ref - self.y);
+        // Critically damped PD + analytical acceleration feedforward (stable margin at tau=50ms).
+        let mut a_cmd_x = ax_ref + 12.0 * (vx_ref - self.vx) + 36.0 * (x_ref - self.x);
+        let mut a_cmd_y = ay_ref + 12.0 * (vy_ref - self.vy) + 36.0 * (y_ref - self.y);
+        let mut alpha_cmd = alpha_ref + 8.0 * (omega_ref - self.omega);
 
         // Soft lookahead braking accounting for actuator lag and friction-circle headroom.
-        let brake_a = (0.50 * limits.max_accel_mps2).max(1e-3);
-        let p_stop_x = self.x
-            + self.vx * self.vx.abs() / (2.0 * brake_a)
-            + self.vx * limits.actuator_tau_s;
-        if p_stop_x > cfg.x_limit_m && v_des_x > 0.0 {
-            v_des_x = (cfg.x_limit_m - self.x).min(0.0) * 2.5;
-        } else if p_stop_x < -cfg.x_limit_m && v_des_x < 0.0 {
-            v_des_x = (-cfg.x_limit_m - self.x).max(0.0) * 2.5;
+        let brake_a = (0.50 * a_max).max(1e-3);
+        let p_stop_x = self.x + self.vx * self.vx.abs() / (2.0 * brake_a) + self.vx * tau;
+        if (p_stop_x > cfg.x_limit_m && self.vx > 0.0)
+            || (p_stop_x < -cfg.x_limit_m && self.vx < 0.0)
+        {
+            a_cmd_x = -12.0 * self.vx;
+        }
+        let p_stop_y = self.y + self.vy * self.vy.abs() / (2.0 * brake_a) + self.vy * tau;
+        if (p_stop_y > cfg.y_limit_m && self.vy > 0.0)
+            || (p_stop_y < -cfg.y_limit_m && self.vy < 0.0)
+        {
+            a_cmd_y = -12.0 * self.vy;
         }
 
-        let p_stop_y = self.y
-            + self.vy * self.vy.abs() / (2.0 * brake_a)
-            + self.vy * limits.actuator_tau_s;
-        if p_stop_y > cfg.y_limit_m && v_des_y > 0.0 {
-            v_des_y = (cfg.y_limit_m - self.y).min(0.0) * 2.5;
-        } else if p_stop_y < -cfg.y_limit_m && v_des_y < 0.0 {
-            v_des_y = (-cfg.y_limit_m - self.y).max(0.0) * 2.5;
+        // Speed cap: project out outward radial acceleration when at v_max.
+        let v_norm = self.vx.hypot(self.vy);
+        if v_norm >= v_max && v_norm > 1e-9 {
+            let v_dot_a = self.vx * a_cmd_x + self.vy * a_cmd_y;
+            if v_dot_a > 0.0 {
+                let inv = 1.0 / (v_norm * v_norm);
+                a_cmd_x -= self.vx * v_dot_a * inv;
+                a_cmd_y -= self.vy * v_dot_a * inv;
+            }
         }
-
-        let v_des_norm = v_des_x.hypot(v_des_y);
-        if v_des_norm > limits.max_speed_mps {
-            let s = limits.max_speed_mps / v_des_norm;
-            v_des_x *= s;
-            v_des_y *= s;
-        }
-
-        let mut a_cmd_x = (v_des_x - self.vx) / 0.15;
-        let mut a_cmd_y = (v_des_y - self.vy) / 0.15;
-        let mut alpha_cmd = (r.omega_ref - self.omega) / 0.15;
 
         // Generalized friction-circle coupling: (||a|| / a_max)^2 + (|alpha| / alpha_max)^2 <= 1.
-        if limits.max_angular_accel_radps2 > 1e-6 {
-            let lin_ratio = a_cmd_x.hypot(a_cmd_y) / limits.max_accel_mps2;
-            let ang_ratio = alpha_cmd.abs() / limits.max_angular_accel_radps2;
-            let combined = lin_ratio.hypot(ang_ratio);
+        if alpha_max > 1e-6 {
+            let combined = (a_cmd_x.hypot(a_cmd_y) / a_max).hypot(alpha_cmd.abs() / alpha_max);
             if combined > 1.0 {
                 let s = 1.0 / combined;
                 a_cmd_x *= s;
@@ -497,8 +429,8 @@ impl ExamChassisState {
             }
         } else {
             let lin_norm = a_cmd_x.hypot(a_cmd_y);
-            if lin_norm > limits.max_accel_mps2 {
-                let s = limits.max_accel_mps2 / lin_norm;
+            if lin_norm > a_max {
+                let s = a_max / lin_norm;
                 a_cmd_x *= s;
                 a_cmd_y *= s;
             }
@@ -506,11 +438,8 @@ impl ExamChassisState {
         }
 
         // First-order motor torque lag preserves the convex friction-circle invariant.
-        let beta = (dt / limits.actuator_tau_s).clamp(0.0, 1.0);
-        let ax_prev = self.ax;
-        let ay_prev = self.ay;
-        let alpha_prev = self.alpha;
-
+        let beta = (dt / tau).clamp(0.0, 1.0);
+        let (ax_prev, ay_prev, alpha_prev) = (self.ax, self.ay, self.alpha);
         self.ax = ax_prev + beta * (a_cmd_x - ax_prev);
         self.ay = ay_prev + beta * (a_cmd_y - ay_prev);
         self.alpha = alpha_prev + beta * (alpha_cmd - alpha_prev);
@@ -520,7 +449,6 @@ impl ExamChassisState {
         self.y += self.vy * dt + 0.5 * ay_prev * dt * dt;
         self.vx += 0.5 * (ax_prev + self.ax) * dt;
         self.vy += 0.5 * (ay_prev + self.ay) * dt;
-
         self.yaw += self.omega * dt + 0.5 * alpha_prev * dt * dt;
         self.omega += 0.5 * (alpha_prev + self.alpha) * dt;
     }
@@ -1371,17 +1299,21 @@ mod tests {
         ] {
             let mut s: ExamScenario = serde_json::from_str("{}").unwrap();
             s.mode = mode.to_string();
-            let limits = s.chassis_limits();
-            assert!((limits.max_speed_mps - expected_v_lim).abs() < 1e-9);
-            assert!((limits.max_accel_mps2 - expected_a_lim).abs() < 1e-9);
-            assert!((limits.max_angular_accel_radps2 - expected_alpha_lim).abs() < 1e-9);
+            let (v_lim, a_lim, alpha_lim, _) = s.chassis_limits();
+            assert!((v_lim - expected_v_lim).abs() < 1e-9);
+            assert!((a_lim - expected_a_lim).abs() < 1e-9);
+            assert!((alpha_lim - expected_alpha_lim).abs() < 1e-9);
 
             let mut chassis = ExamChassisState::new(&s);
-            let mut max_a = 0.0_f64;
-            let mut max_alpha = 0.0_f64;
+            let mut max_a_steady = 0.0_f64;
             let mut max_speed = 0.0_f64;
             let mut max_x = 0.0_f64;
             let mut max_y = 0.0_f64;
+            let steady_start_s = if mode == "s1_static_linear" {
+                s.static_duration_s + s.ramp_duration_s
+            } else {
+                s.ramp_duration_s
+            };
 
             for i in 0..20_000 {
                 let t = i as f64 * dt;
@@ -1391,11 +1323,7 @@ mod tests {
                 chassis.step(&s, t, dt);
 
                 if mode == "s1_static_linear" && t < s.static_duration_s {
-                    assert_eq!(chassis.x, 0.0);
-                    assert_eq!(chassis.y, 0.0);
-                    assert_eq!(chassis.vx, 0.0);
-                    assert_eq!(chassis.vy, 0.0);
-                    assert_eq!(chassis.omega, 0.0);
+                    assert_eq!((chassis.x, chassis.y, chassis.vx, chassis.vy, chassis.omega), (0.0, 0.0, 0.0, 0.0, 0.0));
                     continue;
                 }
 
@@ -1404,61 +1332,40 @@ mod tests {
                 let fd_a = ((chassis.vx - prev_vx) / dt).hypot((chassis.vy - prev_vy) / dt);
                 let fd_alpha = ((chassis.omega - prev_omega) / dt).abs();
 
-                assert!(
-                    a_norm <= limits.max_accel_mps2 + 1e-6,
-                    "{mode} t={t:.3}: a_norm={a_norm:.4} > {}",
-                    limits.max_accel_mps2
-                );
-                assert!(
-                    fd_a <= limits.max_accel_mps2 + 1e-3,
-                    "{mode} t={t:.3}: fd_a={fd_a:.4} > {}",
-                    limits.max_accel_mps2
-                );
-                assert!(
-                    chassis.alpha.abs() <= limits.max_angular_accel_radps2 + 1e-6,
-                    "{mode} t={t:.3}: |alpha|={:.4} > {}",
-                    chassis.alpha.abs(),
-                    limits.max_angular_accel_radps2
-                );
-                assert!(
-                    fd_alpha <= limits.max_angular_accel_radps2 + 1e-3,
-                    "{mode} t={t:.3}: fd_alpha={fd_alpha:.4} > {}",
-                    limits.max_angular_accel_radps2
-                );
-                if limits.max_angular_accel_radps2 > 0.0 {
-                    let fc = (a_norm / limits.max_accel_mps2)
-                        .hypot(chassis.alpha.abs() / limits.max_angular_accel_radps2);
+                assert!(a_norm <= a_lim + 1e-6, "{mode} t={t:.3}: a_norm={a_norm:.4} > {a_lim}");
+                assert!(fd_a <= a_lim + 1e-3, "{mode} t={t:.3}: fd_a={fd_a:.4} > {a_lim}");
+                assert!(chassis.alpha.abs() <= alpha_lim + 1e-6, "{mode} t={t:.3}: |alpha|={:.4} > {alpha_lim}", chassis.alpha.abs());
+                assert!(fd_alpha <= alpha_lim + 1e-3, "{mode} t={t:.3}: fd_alpha={fd_alpha:.4} > {alpha_lim}");
+                if alpha_lim > 0.0 {
+                    let fc = (a_norm / a_lim).hypot(chassis.alpha.abs() / alpha_lim);
                     assert!(fc <= 1.0 + 1e-6, "{mode} t={t:.3}: friction_circle={fc:.5} > 1");
                 }
-                assert!(
-                    speed <= limits.max_speed_mps + 1e-3,
-                    "{mode} t={t:.3}: speed={speed:.4} > {}",
-                    limits.max_speed_mps
-                );
-                assert!(
-                    chassis.x.abs() <= s.x_limit_m + 0.05,
-                    "{mode} t={t:.3}: |x|={:.4} > {}",
-                    chassis.x.abs(),
-                    s.x_limit_m
-                );
-                assert!(
-                    chassis.y.abs() <= s.y_limit_m + 0.05,
-                    "{mode} t={t:.3}: |y|={:.4} > {}",
-                    chassis.y.abs(),
-                    s.y_limit_m
-                );
+                assert!(speed <= v_lim + 1e-3, "{mode} t={t:.3}: speed={speed:.4} > {v_lim}");
+                assert!(chassis.x.abs() <= s.x_limit_m + 1e-3, "{mode} t={t:.3}: |x|={:.4} > {}", chassis.x.abs(), s.x_limit_m);
+                assert!(chassis.y.abs() <= s.y_limit_m + 1e-3, "{mode} t={t:.3}: |y|={:.4} > {}", chassis.y.abs(), s.y_limit_m);
                 if mode == "s2_steady_spin" {
                     assert!((chassis.omega - s.s2_spin_rate_rad_s).abs() < 1e-6);
                 }
 
-                max_a = max_a.max(a_norm);
-                max_alpha = max_alpha.max(chassis.alpha.abs());
+                if t >= steady_start_s + 0.5 {
+                    max_a_steady = max_a_steady.max(a_norm);
+                }
                 max_speed = max_speed.max(speed);
                 max_x = max_x.max(chassis.x.abs());
                 max_y = max_y.max(chassis.y.abs());
             }
-            assert!(max_x > 0.1 && max_y > 0.1, "{mode}: insufficient motion max_x={max_x} max_y={max_y}");
-            assert!(max_speed > 0.2, "{mode}: insufficient speed {max_speed}");
+            assert!(max_x > 0.1 && max_y > 0.1 && max_speed > 0.2, "{mode}: insufficient motion");
+            match mode {
+                "s1_static_linear" => {
+                    assert!(max_x <= 0.56, "s1 max_x={max_x:.4}");
+                    assert!(max_a_steady <= 2.1, "s1 max_a_steady={max_a_steady:.4}");
+                }
+                "s2_steady_spin" => {
+                    assert!(max_x <= 0.37, "s2 max_x={max_x:.4}");
+                    assert!(max_a_steady <= 1.2, "s2 max_a_steady={max_a_steady:.4}");
+                }
+                _ => {}
+            }
         }
     }
 
