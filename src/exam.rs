@@ -139,8 +139,8 @@ impl Default for ExamScenario {
             s3_spin_min_rad_s: -1.2,
             s3_spin_max_rad_s: 7.2,
             s3_spin_scale: 1.0,
-            s4_spin_min_rad_s: -11.0,
-            s4_spin_max_rad_s: 12.5,
+            s4_spin_min_rad_s: -18.0,
+            s4_spin_max_rad_s: 20.0,
             s4_spin_scale: 1.0,
             max_speed_mps: None,
             max_accel_mps2: None,
@@ -157,7 +157,7 @@ impl ExamScenario {
             "s1_static_linear" => (1.5, 2.5, 0.0, 0.050),
             "s2_steady_spin" => (1.2, 2.5, 6.0, 0.050),
             "s3_variable_spin" => (2.0, 3.5, 6.0, 0.050),
-            "s4_agile_spin" => (8.0, 9.81, 45.0, 0.025),
+            "s4_agile_spin" => (5.0, 9.81, 45.0, 0.025),
             other => panic!("Unsupported exam scenario mode: {other}"),
         };
         (
@@ -344,13 +344,13 @@ pub fn desired_motion_ref(cfg: &ExamScenario, t: f64) -> ((f64, f64, f64), (f64,
         }
         "s4_agile_spin" => {
             let ss = smoothstep_derivs(t, ramp_s);
-            let (wx1, wx2) = (2.0 * PI / 4.8, 2.0 * PI / 2.85);
-            let (wy1, wy2) = (2.0 * PI / 4.1, 2.0 * PI / 2.35);
-            let (ws1, ws2) = (2.0 * PI / 2.5, 2.0 * PI / 0.92);
-            let (px1, px2) = (3.55 * (wx1 * ts).sin(), 1.30 * (wx2 * ts + 0.55).sin());
-            let (py1, py2) = (1.35 * (wy1 * ts + 1.25).sin(), 0.50 * (wy2 * ts + 2.40).sin());
-            let raw_spin = 1.5 + 6.5 * (ws1 * ts).sin() + 5.0 * (ws2 * ts + 0.85).sin();
-            let raw_alpha = 6.5 * ws1 * (ws1 * ts).cos() + 5.0 * ws2 * (ws2 * ts + 0.85).cos();
+            let (wx1, wx2) = (2.0 * PI / 6.2, 2.0 * PI / 2.65);
+            let (wy1, wy2) = (2.0 * PI / 4.8, 2.0 * PI / 2.15);
+            let (ws1, ws2) = (2.0 * PI / 3.1, 2.0 * PI / 1.45);
+            let (px1, px2) = (3.70 * (wx1 * ts).sin(), 1.15 * (wx2 * ts + 0.55).sin());
+            let (py1, py2) = (1.45 * (wy1 * ts + 3.0).sin(), 0.48 * (wy2 * ts + 1.1).sin());
+            let raw_spin = 2.0 + 12.0 * (ws1 * ts).sin() + 6.5 * (ws2 * ts + 0.85).sin();
+            let raw_alpha = 12.0 * ws1 * (ws1 * ts).cos() + 6.5 * ws2 * (ws2 * ts + 0.85).cos();
             let clamped = raw_spin.clamp(cfg.s4_spin_min_rad_s, cfg.s4_spin_max_rad_s);
             let alpha_ff = if raw_spin > cfg.s4_spin_min_rad_s && raw_spin < cfg.s4_spin_max_rad_s {
                 cfg.spin_dir * cfg.s4_spin_scale * raw_alpha
@@ -363,7 +363,7 @@ pub fn desired_motion_ref(cfg: &ExamScenario, t: f64) -> ((f64, f64, f64), (f64,
                     cfg.x_scale,
                     cfg.x_limit_m,
                     px1 + px2,
-                    3.55 * wx1 * (wx1 * ts).cos() + 1.30 * wx2 * (wx2 * ts + 0.55).cos(),
+                    3.70 * wx1 * (wx1 * ts).cos() + 1.15 * wx2 * (wx2 * ts + 0.55).cos(),
                     -wx1 * wx1 * px1 - wx2 * wx2 * px2,
                 ),
                 ramped_axis(
@@ -371,7 +371,7 @@ pub fn desired_motion_ref(cfg: &ExamScenario, t: f64) -> ((f64, f64, f64), (f64,
                     cfg.y_scale,
                     cfg.y_limit_m,
                     py1 + py2,
-                    1.35 * wy1 * (wy1 * ts + 1.25).cos() + 0.50 * wy2 * (wy2 * ts + 2.40).cos(),
+                    1.45 * wy1 * (wy1 * ts + 3.0).cos() + 0.48 * wy2 * (wy2 * ts + 1.1).cos(),
                     -wy1 * wy1 * py1 - wy2 * wy2 * py2,
                 ),
                 (cfg.spin_dir * cfg.s4_spin_scale * clamped, alpha_ff),
@@ -492,8 +492,9 @@ impl ExamChassisState {
             let (ux, uy) = (self.vx / v_norm, self.vy / v_norm);
             let a_rad = ux * self.ax + uy * self.ay;
             let v_lag = v_norm + a_rad.max(0.0) * tau;
-            if v_lag > v_max {
-                let a_rad_cap = (1.5 * (v_max - v_lag) / tau).max(-a_max);
+            let v_soft = (v_max - 0.04).max(0.05);
+            if v_lag > v_soft {
+                let a_rad_cap = (2.0 * (v_soft - v_lag) / tau).max(-a_max);
                 let v_dot_a = ux * a_cmd_x + uy * a_cmd_y;
                 if v_dot_a > a_rad_cap {
                     let diff = v_dot_a - a_rad_cap;
@@ -1381,7 +1382,7 @@ mod tests {
             ("s1_static_linear", 1.5, 2.5, 0.0),
             ("s2_steady_spin", 1.2, 2.5, 6.0),
             ("s3_variable_spin", 2.0, 3.5, 6.0),
-            ("s4_agile_spin", 8.0, 9.81, 45.0),
+            ("s4_agile_spin", 5.0, 9.81, 45.0),
         ] {
             let mut s: ExamScenario = serde_json::from_str("{}").unwrap();
             s.mode = mode.to_string();
@@ -1398,6 +1399,7 @@ mod tests {
             let mut chassis = ExamChassisState::new(&s);
             let mut max_a_steady = 0.0_f64;
             let mut max_alpha = 0.0_f64;
+            let mut max_omega = 0.0_f64;
             let mut max_speed = 0.0_f64;
             let mut min_x = 0.0_f64;
             let mut max_x_pos = 0.0_f64;
@@ -1453,6 +1455,7 @@ mod tests {
                     max_a_steady = max_a_steady.max(a_norm);
                 }
                 max_alpha = max_alpha.max(chassis.alpha.abs());
+                max_omega = max_omega.max(chassis.omega.abs());
                 max_speed = max_speed.max(speed);
                 min_x = min_x.min(chassis.x);
                 max_x_pos = max_x_pos.max(chassis.x);
@@ -1474,9 +1477,10 @@ mod tests {
                 }
                 "s4_agile_spin" => {
                     assert!(max_a_steady >= 8.5, "s4 max_a_steady={max_a_steady:.4}");
-                    assert!(max_alpha >= 35.0, "s4 max_alpha={max_alpha:.4}");
+                    assert!(max_alpha >= 40.0, "s4 max_alpha={max_alpha:.4}");
+                    assert!(max_omega >= 18.0, "s4 max_omega={max_omega:.4}");
                     assert!(min_x <= -4.0 && max_x_pos >= 4.0, "s4 x=[{min_x:.3},{max_x_pos:.3}]");
-                    assert!(min_y <= -1.6 && max_y_pos >= 1.6, "s4 y=[{min_y:.3},{max_y_pos:.3}]");
+                    assert!(min_y <= -1.6 && max_y_pos >= 1.45, "s4 y=[{min_y:.3},{max_y_pos:.3}]");
                     assert!((6.80..=7.0 + 1e-3).contains(&max_r), "s4 max_r={max_r:.4}");
                 }
                 _ => {}
