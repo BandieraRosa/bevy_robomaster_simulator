@@ -85,6 +85,7 @@ pub struct ExamScenario {
     pub y_scale: f64,
     pub x_limit_m: f64,
     pub y_limit_m: f64,
+    pub max_distance_m: Option<f64>,
     pub static_duration_s: f64,
     pub ramp_duration_s: f64,
     pub s1_x_amp_m: f64,
@@ -123,6 +124,7 @@ impl Default for ExamScenario {
             y_scale: 1.0,
             x_limit_m: 0.52,
             y_limit_m: 0.42,
+            max_distance_m: None,
             static_duration_s: 5.0,
             ramp_duration_s: 1.0,
             s1_x_amp_m: 0.50,
@@ -164,6 +166,12 @@ impl ExamScenario {
             self.max_angular_accel_radps2.unwrap_or(alpha).max(0.0),
             self.actuator_tau_s.unwrap_or(tau).max(1e-4),
         )
+    }
+
+    pub fn effective_max_distance_m(&self) -> Option<f64> {
+        self.max_distance_m
+            .or_else(|| (self.mode == "s4_agile_spin").then_some(7.0))
+            .filter(|v| v.is_finite() && *v > 0.0)
     }
 }
 
@@ -455,6 +463,26 @@ impl ExamChassisState {
             };
             if alpha_max > 0.0 {
                 alpha_cmd = alpha_cmd.clamp(-0.35 * alpha_max, 0.35 * alpha_max);
+            }
+        }
+
+        if let Some(r_max) = cfg.effective_max_distance_m() {
+            let wx = cfg.origin_offset_xyz[0] + self.x;
+            let wy = cfg.base_distance_m + cfg.origin_offset_xyz[1] + self.y;
+            let r = wx.hypot(wy);
+            if r > 1e-6 {
+                let (rx, ry) = (wx / r, wy / r);
+                let vr = rx * self.vx + ry * self.vy;
+                let r_stop = r + vr * vr.abs() / (2.0 * brake_a) + 2.0 * vr * tau;
+                if r_stop > r_max && vr > 0.0 {
+                    let (tx, ty) = (-ry, rx);
+                    let at = (tx * a_cmd_x + ty * a_cmd_y).clamp(-0.5 * a_max, 0.5 * a_max);
+                    a_cmd_x = -a_max * rx + at * tx;
+                    a_cmd_y = -a_max * ry + at * ty;
+                    if alpha_max > 0.0 {
+                        alpha_cmd = alpha_cmd.clamp(-0.35 * alpha_max, 0.35 * alpha_max);
+                    }
+                }
             }
         }
 
@@ -1377,6 +1405,7 @@ mod tests {
             let mut max_y_pos = 0.0_f64;
             let mut max_x = 0.0_f64;
             let mut max_y = 0.0_f64;
+            let mut max_r = 0.0_f64;
             let steady_start_s = if mode == "s1_static_linear" {
                 s.static_duration_s + s.ramp_duration_s
             } else {
@@ -1411,6 +1440,11 @@ mod tests {
                 assert!(speed <= v_lim + 1e-3, "{mode} t={t:.3}: speed={speed:.4} > {v_lim}");
                 assert!(chassis.x.abs() <= s.x_limit_m + 1e-3, "{mode} t={t:.3}: |x|={:.4} > {}", chassis.x.abs(), s.x_limit_m);
                 assert!(chassis.y.abs() <= s.y_limit_m + 1e-3, "{mode} t={t:.3}: |y|={:.4} > {}", chassis.y.abs(), s.y_limit_m);
+                let r_now = (s.origin_offset_xyz[0] + chassis.x)
+                    .hypot(s.base_distance_m + s.origin_offset_xyz[1] + chassis.y);
+                if let Some(r_max) = s.effective_max_distance_m() {
+                    assert!(r_now <= r_max + 1e-3, "{mode} t={t:.3}: r={r_now:.4} > {r_max}");
+                }
                 if mode == "s2_steady_spin" {
                     assert!((chassis.omega - s.s2_spin_rate_rad_s).abs() < 1e-6);
                 }
@@ -1426,6 +1460,7 @@ mod tests {
                 max_y_pos = max_y_pos.max(chassis.y);
                 max_x = max_x.max(chassis.x.abs());
                 max_y = max_y.max(chassis.y.abs());
+                max_r = max_r.max(r_now);
             }
             assert!(max_x > 0.1 && max_y > 0.1 && max_speed > 0.2, "{mode}: insufficient motion");
             match mode {
@@ -1442,6 +1477,7 @@ mod tests {
                     assert!(max_alpha >= 35.0, "s4 max_alpha={max_alpha:.4}");
                     assert!(min_x <= -4.0 && max_x_pos >= 4.0, "s4 x=[{min_x:.3},{max_x_pos:.3}]");
                     assert!(min_y <= -1.6 && max_y_pos >= 1.6, "s4 y=[{min_y:.3},{max_y_pos:.3}]");
+                    assert!((6.80..=7.0 + 1e-3).contains(&max_r), "s4 max_r={max_r:.4}");
                 }
                 _ => {}
             }
@@ -1477,6 +1513,9 @@ mod tests {
             assert!(fc <= 1.0 + 1e-6, "s4_hidden t={t:.3}: fc={fc:.5}");
             assert!(speed <= v_lim + 1e-3, "s4_hidden t={t:.3}: speed={speed:.4}");
             assert!(chassis.x.abs() <= hidden.x_limit_m + 1e-3 && chassis.y.abs() <= hidden.y_limit_m + 1e-3, "s4_hidden t={t:.3}: x={:.4} y={:.4}", chassis.x, chassis.y);
+            let r_now = (hidden.origin_offset_xyz[0] + chassis.x)
+                .hypot(hidden.base_distance_m + hidden.origin_offset_xyz[1] + chassis.y);
+            assert!(r_now <= 7.0 + 1e-3, "s4_hidden t={t:.3}: r={r_now:.4} > 7.0");
         }
     }
 
