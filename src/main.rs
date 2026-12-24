@@ -22,11 +22,13 @@ use bevy::diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::render::settings::{InstanceFlags, RenderCreation, WgpuSettings, WgpuSettingsPriority};
 use bevy::render::{RenderPlugin, RenderSystems};
+use bevy::time::TimeUpdateStrategy;
 use bevy::window::PresentMode;
 use bevy::winit::WinitSettings;
 use bevy_inspector_egui::bevy_egui::EguiPlugin;
 use bevy_inspector_egui::quick::WorldInspectorPlugin;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use crate::components::{CameraMode, FollowingType, ProjectileCooldown, SubscribeAutoAim};
 use crate::config::{ConfigPlugin, SimulationConfig};
@@ -281,12 +283,31 @@ fn main() {
         );
 
     if let Some(cfg) = exam_cfg {
+        let cam_hz = config.capture.camera_hz.max(1.0);
+        let cam_dt_ns = (1e9 / cam_hz).round().max(1.0) as u64;
+        let cam_dt = Duration::from_nanos(cam_dt_ns);
         let rt = exam::ExamRuntime::new(&cfg);
         let launcher = exam::ExamLauncher::from_config(&config);
-        app.insert_resource(cfg)
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(cam_dt))
+            .insert_resource(exam::ExamFramePacer::new(
+                config.capture.real_time_pace,
+                cam_dt,
+            ))
+            .insert_resource(cfg)
             .insert_resource(rt)
-            .insert_resource(launcher);
-        info!("exam mode enabled");
+            .insert_resource(launcher)
+            .add_systems(
+                Last,
+                exam::exam_realtime_pace_system.after(exam::exam_finalize_if_finished),
+            );
+        info!(
+            "[exam-bevy] decoupled clock: camera_hz={:.3} (dt_ns={}) physics_hz={:.3} substeps={} real_time_pace={}",
+            cam_hz,
+            cam_dt_ns,
+            config.physics.fixed_hz.max(1.0),
+            config.physics.substep_count,
+            config.capture.real_time_pace
+        );
     }
 
     if config.debug.diagnostics {

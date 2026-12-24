@@ -109,7 +109,7 @@ impl Default for PhysicsConfig {
     fn default() -> Self {
         Self {
             substep_count: 4,
-            fixed_hz: 250.0,
+            fixed_hz: 1000.0,
         }
     }
 }
@@ -288,9 +288,21 @@ pub struct CameraConfig {
     pub mouse_sensitivity: f32,
 }
 
+fn default_camera_hz() -> f64 {
+    250.0
+}
+
+fn default_real_time_pace() -> bool {
+    true
+}
+
 #[derive(Deserialize, Reflect, Clone)]
 #[serde(default)]
 pub struct CapturePipelineConfig {
+    #[serde(default = "default_camera_hz")]
+    pub camera_hz: f64,
+    #[serde(default = "default_real_time_pace")]
+    pub real_time_pace: bool,
     pub color: CaptureStreamConfig,
     pub depth: DepthCaptureConfig,
 }
@@ -298,6 +310,8 @@ pub struct CapturePipelineConfig {
 impl Default for CapturePipelineConfig {
     fn default() -> Self {
         Self {
+            camera_hz: default_camera_hz(),
+            real_time_pace: default_real_time_pace(),
             color: CaptureStreamConfig::default(),
             depth: DepthCaptureConfig::default(),
         }

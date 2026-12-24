@@ -29,6 +29,12 @@ metalfx_frame_generation = false
 # Output/render resolution ratio used by MetalFX temporal upscaling. Clamped to 1.0..=3.0.
 metalfx_scale = 2.0
 illuminance = 500.0
+[capture]
+# Decoupled simulated camera cadence (exam mode advances exact 1/camera_hz per rendered frame).
+camera_hz = 250.0
+# Wall-clock floor pacer so exam simulation runs at <= 1.0x real time on fast GPUs.
+real_time_pace = true
+
 [capture.color]
 # RGB capture resolution for existing camera pipeline.
 width = 1440
@@ -51,8 +57,8 @@ tag_default = 0
 intensity_default = 1000.0
 
 [physics]
-fixed_hz = 250.0                # fixed physics ticks per second (4.0 ms single physical clock)
-substep_count = 4               # physics substeps per fixed tick (1000 Hz solver)
+fixed_hz = 1000.0               # decoupled fixed physics ticks per second (1.0 ms physics step)
+substep_count = 4               # physics substeps per fixed tick (4000 Hz Avian solver)
 
 [vehicle]
 rotation_speed = 7.42            # rad/s - chassis rotation speed
