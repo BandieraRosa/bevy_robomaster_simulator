@@ -227,7 +227,7 @@ fn default_shooter_cooling_value() -> f32 {
     40.0
 }
 fn default_max_fire_frequency_hz() -> f32 {
-    20.0
+    19.0
 }
 fn default_fire_delay_ms() -> f32 {
     30.0
