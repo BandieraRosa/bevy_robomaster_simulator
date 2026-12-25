@@ -6,8 +6,8 @@ use crate::components::{
 use crate::config::SimulationConfig;
 use crate::systems::{FixedSimSystems, GimbalAimTarget, GimbalAimTracker, projectile_launch};
 use crate::talos::capture::{
-    TalosCaptureContext, TalosCapturePlugin, TalosFrameStamp, advance_talos_frame_stamp,
-    publish_talos_runtime_state_system,
+    TalosCaptureContext, TalosCapturePlugin, TalosFrameStamp, TalosTimingTracker,
+    advance_talos_frame_stamp, publish_talos_runtime_state_system,
 };
 use bevy::ecs::system::RunSystemOnce;
 use bevy::prelude::*;
@@ -78,12 +78,15 @@ impl Plugin for TalosPlugin {
             frame_kind: CapturedFrameKind::Rgb8,
         };
 
+        let timing = TalosTimingTracker::new();
         let capture_context = TalosCaptureContext {
             publisher: publisher.clone(),
             fov_y: self.config.fov_y,
+            timing: timing.clone(),
         };
 
         app.init_resource::<TalosFrameStamp>();
+        app.insert_resource(timing);
 
         app.add_plugins(TalosCapturePlugin {
             config: capture_config,
@@ -132,7 +135,9 @@ impl Plugin for TalosPlugin {
 
 fn process_subscription(
     context: Option<Res<ShmSubscriberRes>>,
+    mut exam_runtime: Option<ResMut<crate::exam::ExamRuntime>>,
     mut exam_launcher: Option<ResMut<crate::exam::ExamLauncher>>,
+    timing: Option<Res<TalosTimingTracker>>,
     mut commands: Commands,
     gimbal: Single<
         (Entity, Option<&mut GimbalAimTracker>),
@@ -152,6 +157,27 @@ fn process_subscription(
     let Some(cmd) = recv_gimbal_cmd(&ctx) else {
         return;
     };
+    let all_finite = cmd.yaw_deg.is_finite()
+        && cmd.pitch_deg.is_finite()
+        && cmd.distance_m.is_finite()
+        && cmd.yaw_vel_radps.is_finite()
+        && cmd.pitch_vel_radps.is_finite();
+    if let Some(rt) = exam_runtime.as_deref_mut() {
+        let (pub_seq, pub_us, now_us) = timing
+            .as_deref()
+            .map(|t| {
+                let (seq, us) = t.latest_published();
+                (seq, us, t.elapsed_us())
+            })
+            .unwrap_or((0, 0, 0));
+        rt.record_gimbal_cmd(all_finite, pub_seq, pub_us, now_us);
+    }
+    if !all_finite {
+        if let Some(launcher) = exam_launcher.as_deref_mut() {
+            launcher.set_fire_intent(false);
+        }
+        return;
+    }
     // No solution from the solver: drop the target so the PID loop stops driving.
     if cmd.distance_m == -1.0 {
         if let Some(launcher) = exam_launcher.as_deref_mut() {

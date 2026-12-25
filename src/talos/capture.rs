@@ -15,10 +15,70 @@ use bevy::render::{Extract, ExtractSchedule, RenderApp, RenderSystems};
 use std::f32::consts::PI;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use talos_ipc::*;
 
 static FRAME_SEQ: AtomicU64 = AtomicU64::new(0);
+
+struct TalosTimingInner {
+    epoch: Instant,
+    rendered_frames: AtomicU64,
+    published_frames: AtomicU64,
+    last_pub_seq: AtomicU64, // frame_seq + 1 so 0 means none yet
+    last_pub_us: AtomicU64,  // elapsed microseconds since epoch
+}
+
+#[derive(Resource, Clone)]
+pub struct TalosTimingTracker(Arc<TalosTimingInner>);
+
+impl Default for TalosTimingTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TalosTimingTracker {
+    pub fn new() -> Self {
+        Self(Arc::new(TalosTimingInner {
+            epoch: Instant::now(),
+            rendered_frames: AtomicU64::new(0),
+            published_frames: AtomicU64::new(0),
+            last_pub_seq: AtomicU64::new(0),
+            last_pub_us: AtomicU64::new(0),
+        }))
+    }
+
+    pub fn elapsed_us(&self) -> u64 {
+        self.0.epoch.elapsed().as_micros().min(u64::MAX as u128) as u64
+    }
+
+    pub fn record_rendered(&self) {
+        self.0.rendered_frames.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_published(&self, frame_seq: u64) {
+        let us = self.elapsed_us();
+        self.0.last_pub_us.store(us, Ordering::Release);
+        self.0
+            .last_pub_seq
+            .store(frame_seq.saturating_add(1), Ordering::Release);
+        self.0.published_frames.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn rendered_frames(&self) -> u64 {
+        self.0.rendered_frames.load(Ordering::Relaxed)
+    }
+
+    pub fn published_frames(&self) -> u64 {
+        self.0.published_frames.load(Ordering::Relaxed)
+    }
+
+    pub fn latest_published(&self) -> (u64, u64) {
+        let seq = self.0.last_pub_seq.load(Ordering::Acquire);
+        let us = self.0.last_pub_us.load(Ordering::Acquire);
+        (seq, us)
+    }
+}
 
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct TalosFrameStamp {
@@ -76,9 +136,11 @@ impl SnapshotSync for TalosSnapshotSync {
         _config: &CaptureConfig,
     ) -> Box<dyn SnapshotAsync> {
         let ctx = world.resource::<TalosCaptureContextShared>().0.clone();
+        let timing = world.resource::<TalosTimingTracker>().clone();
 
         Box::new(TalosSnapshot {
             ctx,
+            timing,
             frame_seq: self.frame_seq,
             timestamp_ns: self.timestamp_ns,
             pose: self.pose,
@@ -88,6 +150,7 @@ impl SnapshotSync for TalosSnapshotSync {
 
 struct TalosSnapshot {
     ctx: Arc<Mutex<ShmPublisher>>,
+    timing: TalosTimingTracker,
     frame_seq: u64,
     timestamp_ns: u64,
     pose: CapturedPoseData,
@@ -117,8 +180,9 @@ impl SnapshotAsync for TalosSnapshot {
             return;
         }
 
+        self.timing.record_rendered();
         if let Ok(mut publisher) = self.ctx.lock() {
-            let _ = publisher.try_publish_synchronized_image(
+            let published = publisher.try_publish_synchronized_image(
                 frame.data,
                 self.frame_seq,
                 self.timestamp_ns,
@@ -126,6 +190,9 @@ impl SnapshotAsync for TalosSnapshot {
                     publish_pose_data(publisher, self.frame_seq, self.timestamp_ns, &self.pose);
                 },
             );
+            if published {
+                self.timing.record_published(self.frame_seq);
+            }
         }
     }
 }
@@ -161,6 +228,7 @@ pub struct TalosCaptureContextShared(pub Arc<Mutex<ShmPublisher>>);
 pub struct TalosCaptureContext {
     pub publisher: Arc<Mutex<ShmPublisher>>,
     pub fov_y: f32,
+    pub timing: TalosTimingTracker,
 }
 
 pub struct TalosCapturePlugin {
@@ -241,6 +309,7 @@ impl Plugin for TalosCapturePlugin {
             .insert_resource(ImageHandle(render_target_handle))
             .insert_resource(CameraFov(self.context.fov_y))
             .insert_resource(self.context.clone())
+            .insert_resource(self.context.timing.clone())
             .add_systems(Startup, setup_capture_camera)
             .add_systems(Startup, setup_preview_window)
             .add_systems(
@@ -253,6 +322,7 @@ impl Plugin for TalosCapturePlugin {
         app.sub_app_mut(RenderApp)
             .insert_resource(TalosCaptureContextShared(self.context.publisher.clone()))
             .insert_resource(self.context.clone())
+            .insert_resource(self.context.timing.clone())
             .insert_resource(ExtractedPoseData::default())
             .add_systems(ExtractSchedule, extract_pose_data);
     }

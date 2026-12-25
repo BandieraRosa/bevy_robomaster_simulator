@@ -890,6 +890,12 @@ pub struct ExamRuntime {
     pub meta_written: bool,
     pub last_written_us: Option<u64>,
     pub finished: bool,
+    pub start_rendered_frames: u64,
+    pub start_published_frames: u64,
+    pub cmd_count: u64,
+    pub nonfinite_cmds: u64,
+    pub last_measured_pub_seq: u64,
+    pub cmd_latencies_us: Vec<u32>,
     truth_writer: Option<BufWriter<File>>,
     events_writer: Option<BufWriter<File>>,
     rows_since_flush: usize,
@@ -930,10 +936,54 @@ impl ExamRuntime {
             meta_written: false,
             last_written_us: None,
             finished: false,
+            start_rendered_frames: 0,
+            start_published_frames: 0,
+            cmd_count: 0,
+            nonfinite_cmds: 0,
+            last_measured_pub_seq: 0,
+            cmd_latencies_us: Vec::new(),
             truth_writer,
             events_writer,
             rows_since_flush: 0,
         }
+    }
+
+    pub fn record_gimbal_cmd(&mut self, all_finite: bool, pub_seq: u64, pub_us: u64, now_us: u64) {
+        if !self.started || self.finished {
+            return;
+        }
+        if !all_finite {
+            self.nonfinite_cmds += 1;
+            return;
+        }
+        self.cmd_count += 1;
+        if pub_seq > 0 && pub_seq != self.last_measured_pub_seq {
+            self.last_measured_pub_seq = pub_seq;
+            if now_us >= pub_us {
+                self.cmd_latencies_us
+                    .push((now_us - pub_us).min(u32::MAX as u64) as u32);
+            }
+        }
+    }
+
+    pub fn latency_percentiles_ms(&self) -> (Option<f64>, Option<f64>) {
+        if self.cmd_latencies_us.is_empty() {
+            return (None, None);
+        }
+        let mut sorted = self.cmd_latencies_us.clone();
+        sorted.sort_unstable();
+        let pct = |p: f64| -> f64 {
+            let idx = p * (sorted.len() - 1) as f64;
+            let lo = idx.floor() as usize;
+            let hi = idx.ceil() as usize;
+            let val = if lo == hi {
+                sorted[lo] as f64
+            } else {
+                sorted[lo] as f64 + (idx - lo as f64) * (sorted[hi] as f64 - sorted[lo] as f64)
+            };
+            val / 1000.0
+        };
+        (Some(pct(0.5)), Some(pct(0.95)))
     }
 
     pub fn log_launch_event(
@@ -1051,6 +1101,12 @@ struct BevyStatsFile {
     accurate_hits: u32,
     low_vn_rejected: u32,
     cooldown_rejected: u32,
+    rendered_frames: u64,
+    published_frames: u64,
+    cmd_count: u64,
+    nonfinite_cmds: u64,
+    cmd_lat_p50_ms: Option<f64>,
+    cmd_lat_p95_ms: Option<f64>,
 }
 
 fn meta_path_for(truth_path: &Path) -> PathBuf {
@@ -1137,6 +1193,7 @@ fn exam_step_target(
     cfg: Res<ExamConfig>,
     mut runtime: ResMut<ExamRuntime>,
     #[cfg(feature = "talos")] talos_ctx: Option<Res<crate::talos::capture::TalosCaptureContext>>,
+    #[cfg(feature = "talos")] talos_timing: Option<Res<crate::talos::capture::TalosTimingTracker>>,
     mut targets: Query<&mut Transform, With<ExamTarget>>,
 ) {
     if !runtime.started {
@@ -1150,6 +1207,11 @@ fn exam_step_target(
 
         if consumer_ready {
             runtime.started = true;
+            #[cfg(feature = "talos")]
+            if let Some(timing) = talos_timing.as_deref() {
+                runtime.start_rendered_frames = timing.rendered_frames();
+                runtime.start_published_frames = timing.published_frames();
+            }
             info!(
                 "[exam-bevy] scenario={} started (duration={:.2}s tail={:.2}s)",
                 cfg.scenario.id, cfg.duration_s, cfg.tail_s
@@ -1370,12 +1432,31 @@ pub fn exam_finalize_if_finished(
     cfg: Res<ExamConfig>,
     stats: Res<ProjectileStatistics>,
     mut runtime: ResMut<ExamRuntime>,
+    #[cfg(feature = "talos")] talos_timing: Option<Res<crate::talos::capture::TalosTimingTracker>>,
     mut app_exit: MessageWriter<AppExit>,
 ) {
     if !runtime.started || runtime.finished || runtime.sim_s < cfg.duration_s + cfg.tail_s {
         return;
     }
     runtime.flush_all();
+    #[cfg(feature = "talos")]
+    let (rendered_frames, published_frames) = {
+        let cur_rendered = talos_timing
+            .as_deref()
+            .map(|t| t.rendered_frames())
+            .unwrap_or(runtime.start_rendered_frames);
+        let cur_published = talos_timing
+            .as_deref()
+            .map(|t| t.published_frames())
+            .unwrap_or(runtime.start_published_frames);
+        (
+            cur_rendered.saturating_sub(runtime.start_rendered_frames),
+            cur_published.saturating_sub(runtime.start_published_frames),
+        )
+    };
+    #[cfg(not(feature = "talos"))]
+    let (rendered_frames, published_frames) = (0u64, 0u64);
+    let (cmd_lat_p50_ms, cmd_lat_p95_ms) = runtime.latency_percentiles_ms();
     if let Some(truth_path) = &cfg.truth_path {
         let sp = stats_path_for(truth_path);
         let stats_json = serde_json::to_string_pretty(&BevyStatsFile {
@@ -1383,18 +1464,31 @@ pub fn exam_finalize_if_finished(
             accurate_hits: stats.accurate_count,
             low_vn_rejected: stats.low_vn_rejected_count,
             cooldown_rejected: stats.cooldown_rejected_count,
+            rendered_frames,
+            published_frames,
+            cmd_count: runtime.cmd_count,
+            nonfinite_cmds: runtime.nonfinite_cmds,
+            cmd_lat_p50_ms,
+            cmd_lat_p95_ms,
         })
         .expect("failed to serialize bevy stats");
         let _ = fs::write(&sp, stats_json + "\n");
     }
     info!(
-        "[exam-bevy] finished scenario={} sim_s={:.3} bevy_launches={} bevy_hits={} low_vn_rej={} cooldown_rej={}",
+        "[exam-bevy] finished scenario={} sim_s={:.3} bevy_launches={} bevy_hits={} low_vn_rej={} cooldown_rej={} rendered={} published={} cmds={} nonfinite={} lat_p95_ms={}",
         cfg.scenario.id,
         runtime.sim_s,
         stats.launch_count,
         stats.accurate_count,
         stats.low_vn_rejected_count,
-        stats.cooldown_rejected_count
+        stats.cooldown_rejected_count,
+        rendered_frames,
+        published_frames,
+        runtime.cmd_count,
+        runtime.nonfinite_cmds,
+        cmd_lat_p95_ms
+            .map(|v| format!("{v:.2}"))
+            .unwrap_or_else(|| "n/a".to_string())
     );
     runtime.finished = true;
     app_exit.write(AppExit::Success);
@@ -1784,5 +1878,49 @@ mod tests {
         launcher.current_heat = 0.0;
         assert!(launcher.step(2.0, 2_001_000_000, dt, false).is_none());
         assert!(!launcher.pending_fire);
+    }
+
+    #[test]
+    fn exam_runtime_tracks_nonfinite_and_deduped_cmd_latency() {
+        let cfg = ExamConfig {
+            scenario: ExamScenario::default(),
+            duration_s: 5.0,
+            tail_s: 0.5,
+            truth_path: None,
+        };
+        let mut rt = ExamRuntime::new(&cfg);
+        assert_eq!(rt.latency_percentiles_ms(), (None, None));
+
+        // Ignored before started.
+        rt.record_gimbal_cmd(false, 1, 1000, 2000);
+        rt.record_gimbal_cmd(true, 1, 1000, 2000);
+        assert_eq!(rt.cmd_count, 0);
+        assert_eq!(rt.nonfinite_cmds, 0);
+
+        rt.started = true;
+        // Non-finite command counted separately and does not pollute latency samples.
+        rt.record_gimbal_cmd(false, 1, 1000, 2000);
+        assert_eq!(rt.nonfinite_cmds, 1);
+        assert_eq!(rt.cmd_count, 0);
+        assert!(rt.cmd_latencies_us.is_empty());
+
+        // Deduplicated per published frame sequence (first command wins).
+        rt.record_gimbal_cmd(true, 1, 1000, 3000); // 2.0 ms
+        rt.record_gimbal_cmd(true, 1, 1000, 9000); // ignored duplicate frame
+        rt.record_gimbal_cmd(true, 2, 5000, 9000); // 4.0 ms
+        rt.record_gimbal_cmd(true, 3, 10000, 16000); // 6.0 ms
+        rt.record_gimbal_cmd(true, 4, 20000, 28000); // 8.0 ms
+        rt.record_gimbal_cmd(true, 5, 30000, 40000); // 10.0 ms
+        assert_eq!(rt.cmd_count, 6);
+        assert_eq!(rt.cmd_latencies_us.len(), 5);
+
+        let (p50, p95) = rt.latency_percentiles_ms();
+        assert!((p50.unwrap() - 6.0).abs() < 1e-9, "p50={p50:?}");
+        assert!((p95.unwrap() - 9.6).abs() < 1e-9, "p95={p95:?}");
+
+        // Ignored after finished.
+        rt.finished = true;
+        rt.record_gimbal_cmd(false, 6, 40000, 41000);
+        assert_eq!(rt.nonfinite_cmds, 1);
     }
 }
