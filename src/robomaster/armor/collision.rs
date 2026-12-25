@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::construct::{Armor, ArmorParts, ArmorRoot};
 use crate::config::SimulationConfig;
-use crate::exam::{ExamRuntime, ExamTarget, aim_vec_to_bevy};
+use crate::exam::{ExamRuntime, ExamTarget, flu_vec_to_bevy};
 use crate::robomaster::power_rune::prelude::Projectile;
 use crate::robomaster::prelude::MarkerData;
 use crate::statistic::ProjectileStatistics;
@@ -355,7 +355,7 @@ fn handle_armor_collision(
             if q.exam_targets.contains(body)
                 && let Some(rt) = exam_runtime.as_deref()
             {
-                let v_veh_bevy = aim_vec_to_bevy(rt.current_vel_aim);
+                let v_veh_bevy = flu_vec_to_bevy(rt.current_vel_flu);
                 let omega_bevy = Vec3::new(0.0, rt.current_omega_z as f32, 0.0);
                 v_veh_bevy + omega_bevy.cross(plate_center_end - body_global.translation())
             } else {

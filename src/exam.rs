@@ -25,9 +25,13 @@ pub const EXAM_PLAYER_CAM_Y_BEVY: f32 = 0.464;
 /// Target root height in Bevy world (floor median ~0.064 m + 0.2313 m chassis clearance).
 pub const EXAM_TARGET_ROOT_Y_BEVY: f32 = 0.2955;
 
-/// Canonical rotation from Bevy world (X right, Y up, -Z forward) to W_aim (X right, Y forward, Z up).
-/// Equivalent to Rx(+90 deg), with det = +1, and equals M_ROS_TO_BODY * M_ALIGN_MAT3.
-pub const M_BEVY_TO_AIM: Mat3 = Mat3::from_cols(Vec3::X, Vec3::Z, Vec3::NEG_Y);
+/// Canonical rotation from Bevy world (X right, Y up, -Z forward) to ROS FLU (X forward, Y left, Z up).
+/// Identical to `talos::plugin::M_ALIGN_MAT3`, with det = +1.
+pub const M_BEVY_TO_FLU: Mat3 = Mat3::from_cols(
+    Vec3::new(0.0, -1.0, 0.0), // Bevy +X (right) -> FLU -Y
+    Vec3::new(0.0, 0.0, 1.0),  // Bevy +Y (up)    -> FLU +Z
+    Vec3::new(-1.0, 0.0, 0.0), // Bevy +Z (back)  -> FLU -X
+);
 
 pub const TRUTH_HEADER: &str = concat!(
     "sim_time_us\t",
@@ -39,18 +43,23 @@ pub const TRUTH_HEADER: &str = concat!(
 );
 
 #[inline]
-pub fn bevy_vec_to_aim(v: Vec3) -> Vec3 {
-    Vec3::new(v.x, -v.z, v.y)
+pub fn bevy_vec_to_flu(v: Vec3) -> Vec3 {
+    Vec3::new(-v.z, -v.x, v.y)
+}
+
+#[inline]
+pub fn flu_vec_to_bevy(v: Vec3) -> Vec3 {
+    Vec3::new(-v.y, v.z, -v.x)
+}
+
+#[inline]
+pub fn bevy_rot_to_flu_mat3(q: Quat) -> Mat3 {
+    M_BEVY_TO_FLU * Mat3::from_quat(q) * M_BEVY_TO_FLU.transpose()
 }
 
 #[inline]
 pub fn aim_vec_to_bevy(v: Vec3) -> Vec3 {
     Vec3::new(v.x, v.z, -v.y)
-}
-
-#[inline]
-pub fn bevy_rot_to_aim_mat3(q: Quat) -> Mat3 {
-    M_BEVY_TO_AIM * Mat3::from_quat(q) * M_BEVY_TO_AIM.transpose()
 }
 
 /// Serialize a Mat3 in row-major order (Bevy's `to_cols_array` is column-major).
@@ -885,7 +894,7 @@ pub struct ExamRuntime {
     pub sim_ns: u64,
     pub chassis: ExamChassisState,
     pub spin_phase: f64,
-    pub current_vel_aim: Vec3,
+    pub current_vel_flu: Vec3,
     pub current_omega_z: f64,
     pub meta_written: bool,
     pub last_written_us: Option<u64>,
@@ -931,7 +940,7 @@ impl ExamRuntime {
             sim_ns: 1_000_000,
             spin_phase: chassis.yaw,
             chassis,
-            current_vel_aim: Vec3::ZERO,
+            current_vel_flu: Vec3::ZERO,
             current_omega_z: 0.0,
             meta_written: false,
             last_written_us: None,
@@ -1127,12 +1136,12 @@ fn events_path_for(truth_path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Computes `(center, normal, u_axis, v_axis, [TL, BL, BR, TR])` in W_aim vehicle-local frame.
-fn order_plate_local_aim(name: String, pts_aim: [Vec3; 4]) -> TruthPlateLocal {
-    let center = (pts_aim[0] + pts_aim[1] + pts_aim[2] + pts_aim[3]) * 0.25;
-    let mut normal = (pts_aim[1] - pts_aim[0]).cross(pts_aim[2] - pts_aim[0]);
+/// Computes `(center, normal, u_axis, v_axis, [TL, BL, BR, TR])` in ROS FLU vehicle-local frame.
+fn order_plate_local_flu(name: String, pts_flu: [Vec3; 4]) -> TruthPlateLocal {
+    let center = (pts_flu[0] + pts_flu[1] + pts_flu[2] + pts_flu[3]) * 0.25;
+    let mut normal = (pts_flu[1] - pts_flu[0]).cross(pts_flu[2] - pts_flu[0]);
     if normal.length_squared() < 1e-10 {
-        normal = (pts_aim[2] - pts_aim[0]).cross(pts_aim[3] - pts_aim[0]);
+        normal = (pts_flu[2] - pts_flu[0]).cross(pts_flu[3] - pts_flu[0]);
     }
     normal = normal.normalize_or_zero();
     let radial_xy = Vec3::new(center.x, center.y, 0.0);
@@ -1143,11 +1152,11 @@ fn order_plate_local_aim(name: String, pts_aim: [Vec3; 4]) -> TruthPlateLocal {
     let u_axis = Vec3::Z.cross(normal).normalize_or_zero();
     let v_axis = normal.cross(u_axis).normalize_or_zero();
 
-    let mut tl = pts_aim[0];
-    let mut bl = pts_aim[0];
-    let mut br = pts_aim[0];
-    let mut tr = pts_aim[0];
-    for p in pts_aim {
+    let mut tl = pts_flu[0];
+    let mut bl = pts_flu[0];
+    let mut br = pts_flu[0];
+    let mut tr = pts_flu[0];
+    for p in pts_flu {
         let rel = p - center;
         let u = rel.dot(u_axis);
         let v = rel.dot(v_axis);
@@ -1227,12 +1236,12 @@ fn exam_step_target(
             runtime.sim_s += dt;
             runtime.sim_ns = 1_000_000 + (runtime.sim_s * 1e9).round() as u64;
             runtime.spin_phase = runtime.chassis.yaw;
-            runtime.current_vel_aim =
-                Vec3::new(runtime.chassis.vx as f32, runtime.chassis.vy as f32, 0.0);
+            runtime.current_vel_flu =
+                Vec3::new(runtime.chassis.vy as f32, -runtime.chassis.vx as f32, 0.0);
             runtime.current_omega_z = runtime.chassis.omega;
         }
     } else if !runtime.started {
-        runtime.current_vel_aim = Vec3::ZERO;
+        runtime.current_vel_flu = Vec3::ZERO;
         runtime.current_omega_z = 0.0;
     }
 
@@ -1283,12 +1292,12 @@ fn exam_record_truth_tick(
             let Ok((marker_data, marker_global)) = markers.get(parts.marker()) else {
                 continue;
             };
-            let pts_aim = marker_data.0.map(|v| {
+            let pts_flu = marker_data.0.map(|v| {
                 let p_world_bevy = marker_global.transform_point(v);
                 let p_local_bevy = inv_target.transform_point3(p_world_bevy);
-                bevy_vec_to_aim(p_local_bevy)
+                bevy_vec_to_flu(p_local_bevy)
             });
-            plates.push(order_plate_local_aim(armor.name.clone(), pts_aim));
+            plates.push(order_plate_local_flu(armor.name.clone(), pts_flu));
         }
 
         if plates.len() == 4 {
@@ -1300,7 +1309,7 @@ fn exam_record_truth_tick(
                     sim_config.camera.fov.to_radians(),
                 );
                 let meta = TruthMeta {
-                    coordinate_frame: "W_aim_right_forward_up",
+                    coordinate_frame: "ros_flu_forward_left_up",
                     scenario_id: cfg.scenario.id.clone(),
                     mode: cfg.scenario.mode.clone(),
                     camera: TruthCameraMeta {
@@ -1339,11 +1348,11 @@ fn exam_record_truth_tick(
         };
         let sim_us = runtime.sim_ns / 1000;
         if runtime.last_written_us.is_none_or(|prev| sim_us >= prev + 1000) {
-            let cam_pos = bevy_vec_to_aim(cam_global.translation());
-            let cam_rot = mat3_row_major(bevy_rot_to_aim_mat3(cam_global.rotation()));
-            let veh_pos = bevy_vec_to_aim(target_global.translation());
-            let veh_rot = mat3_row_major(bevy_rot_to_aim_mat3(target_global.rotation()));
-            let vel = runtime.current_vel_aim;
+            let cam_pos = bevy_vec_to_flu(cam_global.translation());
+            let cam_rot = mat3_row_major(bevy_rot_to_flu_mat3(cam_global.rotation()));
+            let veh_pos = bevy_vec_to_flu(target_global.translation());
+            let veh_rot = mat3_row_major(bevy_rot_to_flu_mat3(target_global.rotation()));
+            let vel = runtime.current_vel_flu;
             let omega_z = runtime.current_omega_z;
 
             let rt = &mut *runtime;
@@ -1424,7 +1433,7 @@ pub fn exam_launcher_step(
         Some(shot.shot_id as u64),
     ) {
         stats.increase_launch();
-        runtime.log_launch_event(shot, bevy_vec_to_aim(pos_bevy), bevy_vec_to_aim(dir_bevy));
+        runtime.log_launch_event(shot, bevy_vec_to_flu(pos_bevy), bevy_vec_to_flu(dir_bevy));
     }
 }
 
@@ -1544,62 +1553,60 @@ mod tests {
     }
 
     #[test]
-    fn bevy_to_aim_equals_ros_to_body_times_align() {
-        // CameraFrameSync::ToBody(X_FORWARD_Y_LEFT_Z_UP): (-v.y, v.x, v.z)
-        let m_ros_to_body = Mat3::from_cols(Vec3::Y, Vec3::NEG_X, Vec3::Z);
-        let composed = m_ros_to_body * M_ALIGN_MAT3;
+    fn bevy_to_flu_equals_talos_align_mat3() {
         assert!(
-            mat3_max_diff(M_BEVY_TO_AIM, composed) < 1e-6,
-            "M_BEVY_TO_AIM={M_BEVY_TO_AIM:?} composed={composed:?}"
+            mat3_max_diff(M_BEVY_TO_FLU, M_ALIGN_MAT3) < 1e-6,
+            "M_BEVY_TO_FLU={M_BEVY_TO_FLU:?} M_ALIGN_MAT3={M_ALIGN_MAT3:?}"
         );
-        assert!((M_BEVY_TO_AIM.determinant() - 1.0).abs() < 1e-6);
+        assert!((M_BEVY_TO_FLU.determinant() - 1.0).abs() < 1e-6);
+        let sample = Vec3::new(1.2, -3.4, 5.6);
+        assert!(flu_vec_to_bevy(bevy_vec_to_flu(sample)).distance(sample) < 1e-6);
     }
 
     #[test]
-    fn bevy_rot_to_aim_yaw_pitch_signs() {
+    fn bevy_rot_to_flu_yaw_pitch_signs() {
         let yaw = 0.35_f32;
         let q_yaw = Quat::from_rotation_y(yaw);
-        let r_yaw = bevy_rot_to_aim_mat3(q_yaw);
+        let r_yaw = bevy_rot_to_flu_mat3(q_yaw);
         assert!(mat3_max_diff(r_yaw, Mat3::from_rotation_z(yaw)) < 1e-6);
-        let fwd_yaw = r_yaw.col(1);
-        assert!((fwd_yaw.x.atan2(fwd_yaw.y) + yaw).abs() < 1e-6);
-        // AimerMath::BearingYaw = atan2(-dx, dy)
-        assert!(((-fwd_yaw.x).atan2(fwd_yaw.y) - yaw).abs() < 1e-6);
+        let fwd_yaw = r_yaw.col(0);
+        assert!((fwd_yaw.y.atan2(fwd_yaw.x) - yaw).abs() < 1e-6);
 
         let elev = 0.22_f32;
         let q_elev = Quat::from_rotation_x(elev);
-        let r_elev = bevy_rot_to_aim_mat3(q_elev);
-        assert!(mat3_max_diff(r_elev, Mat3::from_rotation_x(elev)) < 1e-6);
-        let fwd_elev = r_elev.col(1);
+        let r_elev = bevy_rot_to_flu_mat3(q_elev);
+        assert!(mat3_max_diff(r_elev, Mat3::from_rotation_y(-elev)) < 1e-6);
+        let fwd_elev = r_elev.col(0);
         assert!((fwd_elev.z.atan2(fwd_elev.x.hypot(fwd_elev.y)) - elev).abs() < 1e-6);
 
         // Verify row-major serialization matches entry-by-entry
-        let r_comb = bevy_rot_to_aim_mat3(q_yaw * q_elev);
+        let r_comb = bevy_rot_to_flu_mat3(q_yaw * q_elev);
         let rm = mat3_row_major(r_comb);
-        assert!((rm[1] - r_comb.col(1).x).abs() < 1e-6);
-        assert!((rm[4] - r_comb.col(1).y).abs() < 1e-6);
-        assert!((rm[7] - r_comb.col(1).z).abs() < 1e-6);
+        assert!((rm[0] - r_comb.col(0).x).abs() < 1e-6);
+        assert!((rm[3] - r_comb.col(0).y).abs() < 1e-6);
+        assert!((rm[6] - r_comb.col(0).z).abs() < 1e-6);
     }
 
     #[test]
     fn plate_corner_ordering_is_tl_bl_br_tr() {
         let hw = 0.0675_f32;
         let hh = 0.028_f32;
-        let tilt = (-15.0_f32).to_radians();
+        let tilt = (15.0_f32).to_radians();
         let mounts = [
-            ("front", Vec3::new(0.0, -0.205, 0.06), 0.0_f32),
-            ("right", Vec3::new(0.205, 0.0, 0.11), std::f32::consts::FRAC_PI_2),
-            ("back", Vec3::new(0.0, 0.205, 0.06), std::f32::consts::PI),
-            ("left", Vec3::new(-0.205, 0.0, 0.11), -std::f32::consts::FRAC_PI_2),
+            ("front", Vec3::new(-0.205, 0.0, 0.06), 0.0_f32),
+            ("right", Vec3::new(0.0, -0.205, 0.11), std::f32::consts::FRAC_PI_2),
+            ("back", Vec3::new(0.205, 0.0, 0.06), std::f32::consts::PI),
+            ("left", Vec3::new(0.0, 0.205, 0.11), -std::f32::consts::FRAC_PI_2),
         ];
         for (name, pos, yaw) in mounts {
-            let r = Mat3::from_rotation_z(yaw) * Mat3::from_rotation_x(tilt);
-            let tl_expected = pos + r * Vec3::new(-hw, 0.0, hh);
-            let bl_expected = pos + r * Vec3::new(-hw, 0.0, -hh);
-            let br_expected = pos + r * Vec3::new(hw, 0.0, -hh);
-            let tr_expected = pos + r * Vec3::new(hw, 0.0, hh);
+            let r = Mat3::from_rotation_z(yaw) * Mat3::from_rotation_y(tilt);
+            // Facing outside normal (-X) from viewer: right = -Y, up = +Z.
+            let tl_expected = pos + r * Vec3::new(0.0, hw, hh);
+            let bl_expected = pos + r * Vec3::new(0.0, hw, -hh);
+            let br_expected = pos + r * Vec3::new(0.0, -hw, -hh);
+            let tr_expected = pos + r * Vec3::new(0.0, -hw, hh);
             // Pass scrambled vertex order
-            let plate = order_plate_local_aim(
+            let plate = order_plate_local_flu(
                 name.to_string(),
                 [br_expected, tl_expected, tr_expected, bl_expected],
             );
