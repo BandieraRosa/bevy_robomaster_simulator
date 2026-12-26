@@ -4,9 +4,10 @@ Canonical frame (right-handed, Z-up): +X forward, +Y left, +Z up (matches talos-
 Also supports legacy W_aim_right_forward_up (+X right, +Y forward, +Z up) metadata.
 Pure Python standard library only.
 """
-from bisect import bisect_right
+
 import json
 import math
+from bisect import bisect_right
 from pathlib import Path
 
 
@@ -113,9 +114,15 @@ def quat_to_mat(q):
         return (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
     w, x, y, z = w / n, x / n, y / n, z / n
     return (
-        1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - w * z), 2.0 * (x * z + w * y),
-        2.0 * (x * y + w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - w * x),
-        2.0 * (x * z - w * y), 2.0 * (y * z + w * x), 1.0 - 2.0 * (x * x + y * y),
+        1.0 - 2.0 * (y * y + z * z),
+        2.0 * (x * y - w * z),
+        2.0 * (x * z + w * y),
+        2.0 * (x * y + w * z),
+        1.0 - 2.0 * (x * x + z * z),
+        2.0 * (y * z - w * x),
+        2.0 * (x * z - w * y),
+        2.0 * (y * z + w * x),
+        1.0 - 2.0 * (x * x + y * y),
     )
 
 
@@ -168,8 +175,12 @@ class TruthMeta:
         self.strike_half_height_m = float(data.get("strike_half_height_m", 0.0625))
         self.core_half_width_m = float(data.get("core_half_width_m", 0.0675))
         self.core_half_height_m = float(data.get("core_half_height_m", 0.028))
-        self.min_impact_normal_speed_mps = float(data.get("min_impact_normal_speed_mps", 12.0))
-        self.min_detection_interval_s = float(data.get("min_detection_interval_s", 0.050))
+        self.min_impact_normal_speed_mps = float(
+            data.get("min_impact_normal_speed_mps", 12.0)
+        )
+        self.min_detection_interval_s = float(
+            data.get("min_detection_interval_s", 0.050)
+        )
         self.plates_local = [
             (
                 p["name"],
@@ -189,7 +200,17 @@ class TruthMeta:
 
 
 class TruthSample:
-    __slots__ = ("sim_us", "cam_pos", "cam_rot", "cam_quat", "veh_pos", "veh_rot", "veh_quat", "vel", "omega_z")
+    __slots__ = (
+        "sim_us",
+        "cam_pos",
+        "cam_rot",
+        "cam_quat",
+        "veh_pos",
+        "veh_rot",
+        "veh_quat",
+        "vel",
+        "omega_z",
+    )
 
     def __init__(self, sim_us, cam_pos, cam_rot, veh_pos, veh_rot, vel, omega_z):
         self.sim_us = sim_us
@@ -224,7 +245,7 @@ class TruthTrace:
                 vals = [float(x) for x in parts]
                 samples.append(
                     TruthSample(
-                        sim_us=int(round(vals[0])),
+                        sim_us=round(vals[0]),
                         cam_pos=(vals[1], vals[2], vals[3]),
                         cam_rot=tuple(vals[4:13]),
                         veh_pos=(vals[13], vals[14], vals[15]),
@@ -255,13 +276,19 @@ class TruthTrace:
         if span <= 0:
             return s0
         alpha = (sim_us - s0.sim_us) / span
-        cam_pos = tuple(s0.cam_pos[i] + alpha * (s1.cam_pos[i] - s0.cam_pos[i]) for i in range(3))
-        veh_pos = tuple(s0.veh_pos[i] + alpha * (s1.veh_pos[i] - s0.veh_pos[i]) for i in range(3))
+        cam_pos = tuple(
+            s0.cam_pos[i] + alpha * (s1.cam_pos[i] - s0.cam_pos[i]) for i in range(3)
+        )
+        veh_pos = tuple(
+            s0.veh_pos[i] + alpha * (s1.veh_pos[i] - s0.veh_pos[i]) for i in range(3)
+        )
         vel = tuple(s0.vel[i] + alpha * (s1.vel[i] - s0.vel[i]) for i in range(3))
         omega_z = s0.omega_z + alpha * (s1.omega_z - s0.omega_z)
         cam_rot = quat_to_mat(quat_slerp(s0.cam_quat, s1.cam_quat, alpha))
         veh_rot = quat_to_mat(quat_slerp(s0.veh_quat, s1.veh_quat, alpha))
-        return TruthSample(int(round(sim_us)), cam_pos, cam_rot, veh_pos, veh_rot, vel, omega_z)
+        return TruthSample(
+            round(sim_us), cam_pos, cam_rot, veh_pos, veh_rot, vel, omega_z
+        )
 
 
 def armor_plates_world(sample, meta):
@@ -272,7 +299,9 @@ def armor_plates_world(sample, meta):
         normal = v_unit(m_mul_v(sample.veh_rot, n_loc))
         u_axis = v_unit(m_mul_v(sample.veh_rot, u_loc))
         v_axis = v_unit(m_mul_v(sample.veh_rot, v_loc))
-        corners = [v_add(sample.veh_pos, m_mul_v(sample.veh_rot, c)) for c in corners_loc]
+        corners = [
+            v_add(sample.veh_pos, m_mul_v(sample.veh_rot, c)) for c in corners_loc
+        ]
         plates.append(
             {
                 "name": name,
@@ -324,8 +353,16 @@ def visible_armor_plates(sample, meta, max_view_deg=70.0):
         pts2d = []
         in_frame = True
         for corner in plate["corners"]:
-            uv = project_world_to_native(corner, sample.cam_pos, sample.cam_rot, cam, is_flu=meta.is_flu)
-            if uv is None or uv[0] < 0.0 or uv[0] >= width or uv[1] < 0.0 or uv[1] >= height:
+            uv = project_world_to_native(
+                corner, sample.cam_pos, sample.cam_rot, cam, is_flu=meta.is_flu
+            )
+            if (
+                uv is None
+                or uv[0] < 0.0
+                or uv[0] >= width
+                or uv[1] < 0.0
+                or uv[1] >= height
+            ):
                 in_frame = False
                 break
             pts2d.append(uv)
@@ -336,7 +373,9 @@ def visible_armor_plates(sample, meta, max_view_deg=70.0):
                 "name": plate["name"],
                 "center": plate["center"],
                 "normal": plate["normal"],
-                "view_angle_deg": math.degrees(math.acos(max(-1.0, min(1.0, cos_view)))),
+                "view_angle_deg": math.degrees(
+                    math.acos(max(-1.0, min(1.0, cos_view)))
+                ),
                 "corners_2d": pts2d,
             }
         )
@@ -388,7 +427,11 @@ def plate_of_target_aim(target_msg, index, dt_s):
     cz = pos[2] + vel[2] * dt_s
     if armors_num == 1:
         return (cx, cy, cz)
-    yaw = target_msg["yaw"] + target_msg["vyaw"] * dt_s + index * 2.0 * math.pi / armors_num
+    yaw = (
+        target_msg["yaw"]
+        + target_msg["vyaw"] * dt_s
+        + index * 2.0 * math.pi / armors_num
+    )
     yaw = wrap_rad(yaw)
     four_odd = armors_num == 4 and (index % 2 == 1)
     r = target_msg["r2"] if four_odd else target_msg["r1"]

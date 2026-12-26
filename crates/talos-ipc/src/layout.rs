@@ -5,7 +5,7 @@ pub const IMAGE_HEIGHT: u32 = 1080;
 
 pub const CACHE_LINE_SIZE: usize = 64;
 pub const SHM_MAGIC: u32 = 0x54414C05;
-pub const SHM_VERSION: u32 = 2;
+pub const SHM_VERSION: u32 = 3;
 
 pub const IMAGE_CHANNELS: u32 = 3;
 pub const IMAGE_SIZE: usize = (IMAGE_WIDTH * IMAGE_HEIGHT * IMAGE_CHANNELS) as usize;
@@ -58,13 +58,15 @@ pub struct GimbalCmd {
     pub timestamp_ns: u64,
     pub yaw_deg: f32,
     pub pitch_deg: f32,
-    pub distance_m: f32,
+    pub tracking: u8,
     pub fire_advice: u8,
-    pub _pad0: [u8; 3],
+    pub _pad0: [u8; 6],
     pub yaw_vel_radps: f32,
     pub pitch_vel_radps: f32,
 }
 const _: () = assert!(size_of::<GimbalCmd>() == 32);
+const _: () = assert!(std::mem::offset_of!(GimbalCmd, tracking) == 16);
+const _: () = assert!(std::mem::offset_of!(GimbalCmd, fire_advice) == 17);
 const _: () = assert!(std::mem::offset_of!(GimbalCmd, yaw_vel_radps) == 24);
 const _: () = assert!(std::mem::offset_of!(GimbalCmd, pitch_vel_radps) == 28);
 

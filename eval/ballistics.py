@@ -2,6 +2,7 @@
 
 Constants match bevy_robomaster_simulator config.toml (Gravity = 9.81, Cd = 0.4714, d = 16.8 mm, m = 3.2 g -> k/m = 0.0200).
 """
+
 import math
 
 from geometry import (
@@ -160,7 +161,7 @@ def judge_shot(
     truncated = False
 
     while t_s < MAX_FLIGHT_TIME_S:
-        cur_us = fire_time_us + int(round(t_s * 1e6))
+        cur_us = fire_time_us + round(t_s * 1e6)
         if cur_us > trace.max_us:
             truncated = True
             break
@@ -175,15 +176,29 @@ def judge_shot(
             v_rel = v_sub(vel, p_vel)
             signed = v_dot(v_sub(pos, plate["center"]), plate["normal"])
             prev_s = prev_signed.get(plate["name"])
-            if prev_s is not None and prev_s >= 0.0 and signed <= 0.0 and v_dot(v_rel, plate["normal"]) < 0.0:
+            if (
+                prev_s is not None
+                and prev_s >= 0.0
+                and signed <= 0.0
+                and v_dot(v_rel, plate["normal"]) < 0.0
+            ):
                 denom = prev_s - signed
                 frac = prev_s / denom if denom > 1e-12 else 0.0
                 hit_t_s = max(0.0, t_s - dt + frac * dt)
-                hit_us = fire_time_us + int(round(hit_t_s * 1e6))
-                hit_pos = tuple(prev_state[i] + frac * (pos[i] - prev_state[i]) for i in range(3))
-                hit_vel = tuple(prev_state[3 + i] + frac * (vel[i] - prev_state[3 + i]) for i in range(3))
+                hit_us = fire_time_us + round(hit_t_s * 1e6)
+                hit_pos = tuple(
+                    prev_state[i] + frac * (pos[i] - prev_state[i]) for i in range(3)
+                )
+                hit_vel = tuple(
+                    prev_state[3 + i] + frac * (vel[i] - prev_state[3 + i])
+                    for i in range(3)
+                )
                 hit_sample = trace.at(hit_us)
-                hit_plate = next(p for p in armor_plates_world(hit_sample, meta) if p["name"] == plate["name"])
+                hit_plate = next(
+                    p
+                    for p in armor_plates_world(hit_sample, meta)
+                    if p["name"] == plate["name"]
+                )
                 rel = v_sub(hit_pos, hit_plate["center"])
                 u = v_dot(rel, hit_plate["u_axis"])
                 v = v_dot(rel, hit_plate["v_axis"])
@@ -194,7 +209,9 @@ def judge_shot(
                         vn_ok = v_n > min_vn
                         best_contact = {
                             "hit": vn_ok,
-                            "core_hit": vn_ok and abs(u) <= core_hw and abs(v) <= core_hh,
+                            "core_hit": vn_ok
+                            and abs(u) <= core_hw
+                            and abs(v) <= core_hh,
                             "reject_reason": None if vn_ok else "low_vn",
                             "impact_normal_speed_mps": v_n,
                             "panel_x_m": u + half_w,
@@ -213,14 +230,19 @@ def judge_shot(
             prev_signed[plate["name"]] = signed
 
         if best_contact is not None:
-            _attach_launch_error(best_contact, launch, dir_w, bullet_speed, drag_k, is_flu=meta.is_flu)
+            _attach_launch_error(
+                best_contact, launch, dir_w, bullet_speed, drag_k, is_flu=meta.is_flu
+            )
             return best_contact
 
         miss = _facing_plate_miss(pos, vel, sample, meta, launch.cam_pos)
-        if miss is not None and (closest_miss is None or abs(miss["d_n"]) < abs(closest_miss["d_n"])):
-            if miss["dist"] < 1.5:
-                closest_miss = dict(miss)
-                closest_miss["tof_s"] = t_s
+        if (
+            miss is not None
+            and (closest_miss is None or abs(miss["d_n"]) < abs(closest_miss["d_n"]))
+            and miss["dist"] < 1.5
+        ):
+            closest_miss = dict(miss)
+            closest_miss["tof_s"] = t_s
 
         dist_from_cam = v_norm(v_sub(pos, launch.cam_pos))
         veh_dist = v_norm(v_sub(sample.veh_pos, launch.cam_pos))
@@ -233,7 +255,9 @@ def judge_shot(
 
     if closest_miss is None:
         sample_end = trace.at(min(trace.max_us, fire_time_us))
-        closest_miss = _facing_plate_miss(state[:3], state[3:], sample_end, meta, launch.cam_pos) or {
+        closest_miss = _facing_plate_miss(
+            state[:3], state[3:], sample_end, meta, launch.cam_pos
+        ) or {
             "plate": "none",
             "dist": float("nan"),
             "u": float("nan"),
@@ -252,7 +276,7 @@ def judge_shot(
         "truncated": truncated,
         "plate": closest_miss["plate"],
         "tof_s": closest_miss.get("tof_s", t_s),
-        "impact_us": fire_time_us + int(round(closest_miss.get("tof_s", t_s) * 1e6)),
+        "impact_us": fire_time_us + round(closest_miss.get("tof_s", t_s) * 1e6),
         "u_m": closest_miss["u"],
         "v_m": closest_miss["v"],
         "miss_dist_m": math.hypot(closest_miss["u"], closest_miss["v"]),
@@ -260,7 +284,9 @@ def judge_shot(
         "miss_vert_m": closest_miss["v"],
         "target_center_w": closest_miss["plate_center"],
     }
-    _attach_launch_error(result, launch, dir_w, bullet_speed, drag_k, is_flu=meta.is_flu)
+    _attach_launch_error(
+        result, launch, dir_w, bullet_speed, drag_k, is_flu=meta.is_flu
+    )
     return result
 
 
@@ -274,7 +300,11 @@ def _attach_launch_error(result, launch, dir_w, bullet_speed, drag_k, is_flu=Tru
         result["muzzle_yaw_err_deg"] = None
         result["muzzle_pitch_err_deg"] = None
         return
-    ideal_yaw = math.atan2(tgt_aim[1], tgt_aim[0]) if is_flu else math.atan2(-tgt_aim[0], tgt_aim[1])
+    ideal_yaw = (
+        math.atan2(tgt_aim[1], tgt_aim[0])
+        if is_flu
+        else math.atan2(-tgt_aim[0], tgt_aim[1])
+    )
     ideal_elev = ideal[0]
     result["muzzle_yaw_err_deg"] = math.degrees(wrap_rad(act_yaw - ideal_yaw))
     result["muzzle_pitch_err_deg"] = math.degrees(act_elev - ideal_elev)

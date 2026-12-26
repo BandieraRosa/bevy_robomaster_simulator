@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """Unit tests for Bevy ROS FLU geometry, projection, ballistics, and scorer."""
+
 import json
 import math
-from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 EVAL_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(EVAL_DIR))
 
-from ballistics import DRAG_K, judge_shot, solve_ideal_elevation  # noqa: E402
-from geometry import (  # noqa: E402
+from ballistics import DRAG_K, judge_shot, solve_ideal_elevation
+from geometry import (
     TruthMeta,
     TruthSample,
     TruthTrace,
@@ -25,7 +28,12 @@ from geometry import (  # noqa: E402
     rot_z,
     yaw_pitch_from_dir,
 )
-from score_run import (  # noqa: E402
+from run_exam import (
+    build_exam_summary,
+    find_bevy_env,
+    render_exam_summary_md,
+)
+from score_run import (
     compute_rm2027_spread_sigma_m,
     normalize_armor_color,
     normalize_armor_number,
@@ -34,10 +42,6 @@ from score_run import (  # noqa: E402
     score_l1,
     score_l2,
     score_l4,
-)
-from run_exam import (  # noqa: E402
-    build_exam_summary,
-    render_exam_summary_md,
 )
 
 
@@ -129,14 +133,18 @@ class BevyExamEvalTest(unittest.TestCase):
         self.assertLess(uv_u[1], uv_c[1])
 
         yaw_l = 0.25
-        sample = TruthSample(0, cam_pos, rot_z(yaw_l), (3.0, 0.0, 0.5), id_rot, (0.0, 0.0, 0.0), 0.0)
+        sample = TruthSample(
+            0, cam_pos, rot_z(yaw_l), (3.0, 0.0, 0.5), id_rot, (0.0, 0.0, 0.0), 0.0
+        )
         d = barrel_direction_world(sample)
         y, e = yaw_pitch_from_dir(d)
         self.assertAlmostEqual(y, yaw_l, places=6)
         self.assertAlmostEqual(e, 0.0, places=6)
 
         elev_u = 0.15
-        sample_p = TruthSample(0, cam_pos, rot_y(-elev_u), (3.0, 0.0, 0.5), id_rot, (0.0, 0.0, 0.0), 0.0)
+        sample_p = TruthSample(
+            0, cam_pos, rot_y(-elev_u), (3.0, 0.0, 0.5), id_rot, (0.0, 0.0, 0.0), 0.0
+        )
         d2 = barrel_direction_world(sample_p)
         y2, e2 = yaw_pitch_from_dir(d2)
         self.assertAlmostEqual(y2, 0.0, places=6)
@@ -146,13 +154,17 @@ class BevyExamEvalTest(unittest.TestCase):
         meta = make_meta()
         cam_pos = (0.0, 0.0, 0.5)
         veh_pos = (3.5, 0.0, 0.5)
-        ideal_elev, ideal_tof = solve_ideal_elevation(22.0, 3.5 - 0.21, 0.0, drag_k=DRAG_K)
+        ideal_elev, ideal_tof = solve_ideal_elevation(
+            22.0, 3.5 - 0.21, 0.0, drag_k=DRAG_K
+        )
         cam_rot = rot_y(-ideal_elev)
         id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         trace_static = TruthTrace(
             [
                 TruthSample(0, cam_pos, cam_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
-                TruthSample(1_000_000, cam_pos, cam_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+                TruthSample(
+                    1_000_000, cam_pos, cam_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0
+                ),
             ]
         )
         res = judge_shot(trace_static, meta, 0, 22.0, drag_k=DRAG_K)
@@ -168,10 +180,22 @@ class BevyExamEvalTest(unittest.TestCase):
             for i in range(0, 1001, 5):
                 t = i * 1e-3
                 yaw_spin = omega * (t - ideal_tof)
-                samples.append(TruthSample(i * 1000, cam_pos, cam_rot, veh_pos, rot_z(yaw_spin), (0.0, 0.0, 0.0), omega))
+                samples.append(
+                    TruthSample(
+                        i * 1000,
+                        cam_pos,
+                        cam_rot,
+                        veh_pos,
+                        rot_z(yaw_spin),
+                        (0.0, 0.0, 0.0),
+                        omega,
+                    )
+                )
             trace_spin = TruthTrace(samples)
             res_s = judge_shot(trace_spin, meta, 0, 22.0, drag_k=DRAG_K)
-            self.assertTrue(res_s["hit"], f"expected hit for omega={omega}, got {res_s}")
+            self.assertTrue(
+                res_s["hit"], f"expected hit for omega={omega}, got {res_s}"
+            )
 
     def test_scorers_l0_l4(self):
         meta = make_meta()
@@ -179,12 +203,36 @@ class BevyExamEvalTest(unittest.TestCase):
         veh_pos = (3.0, 0.0, 0.5)
         id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         ideal_elev, _ = solve_ideal_elevation(22.0, 3.0 - 0.21, 0.0, drag_k=DRAG_K)
-        sample = TruthSample(0, cam_pos, rot_y(-ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0)
-        trace = TruthTrace([sample, TruthSample(1_000_000, cam_pos, rot_y(-ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0)])
+        sample = TruthSample(
+            0, cam_pos, rot_y(-ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0
+        )
+        trace = TruthTrace(
+            [
+                sample,
+                TruthSample(
+                    1_000_000,
+                    cam_pos,
+                    rot_y(-ideal_elev),
+                    veh_pos,
+                    id_rot,
+                    (0.0, 0.0, 0.0),
+                    0.0,
+                ),
+            ]
+        )
 
-        front = next(p for p in armor_plates_world(sample, meta) if p["name"] == "front")
-        pts2d = [list(project_world_to_native(c, sample.cam_pos, sample.cam_rot, meta.camera)) for c in front["corners"]]
-        l1 = score_l1(trace, meta, [{"sim_us": 0, "armors": [{"c": 1, "n": 2, "pts": pts2d}]}])
+        front = next(
+            p for p in armor_plates_world(sample, meta) if p["name"] == "front"
+        )
+        pts2d = [
+            list(
+                project_world_to_native(c, sample.cam_pos, sample.cam_rot, meta.camera)
+            )
+            for c in front["corners"]
+        ]
+        l1 = score_l1(
+            trace, meta, [{"sim_us": 0, "armors": [{"c": 1, "n": 2, "pts": pts2d}]}]
+        )
         self.assertAlmostEqual(l1["recall"], 1.0)
         self.assertAlmostEqual(l1["precision"], 1.0)
         self.assertAlmostEqual(l1["number_accuracy"], 1.0)
@@ -194,12 +242,21 @@ class BevyExamEvalTest(unittest.TestCase):
         l2 = score_l2(
             trace,
             meta,
-            [{
-                "sim_us": 0, "trk": True, "n": 4,
-                "pos": [0.0, 3.0, 0.0], "vel": [0.0, 0.0, 0.0],
-                "yaw": 0.0, "vyaw": 0.0, "r1": 0.21, "r2": 0.21, "dz": 0.0,
-                "axis": [0.0, 0.0, 1.0],
-            }],
+            [
+                {
+                    "sim_us": 0,
+                    "trk": True,
+                    "n": 4,
+                    "pos": [0.0, 3.0, 0.0],
+                    "vel": [0.0, 0.0, 0.0],
+                    "yaw": 0.0,
+                    "vyaw": 0.0,
+                    "r1": 0.21,
+                    "r2": 0.21,
+                    "dz": 0.0,
+                    "axis": [0.0, 0.0, 1.0],
+                }
+            ],
         )
         self.assertEqual(l2["eval_mode"], "legacy_state")
         self.assertAlmostEqual(l2["track_continuity"], 1.0)
@@ -211,7 +268,14 @@ class BevyExamEvalTest(unittest.TestCase):
         self.assertEqual(l0["shots"], 1)
         self.assertLess(abs(l3["muzzle_pitch_err_mean_deg"]), 0.1)
 
-        l4 = score_l4({"d": [{"lat_us": 5000}], "k": [{"lat_us": 6000}], "cmd": [{"lat_us": 7000, "finite": True}]}, {"nonfinite_cmds": 0, "errors": 0})
+        l4 = score_l4(
+            {
+                "d": [{"lat_us": 5000}],
+                "k": [{"lat_us": 6000}],
+                "cmd": [{"lat_us": 7000, "finite": True}],
+            },
+            {"nonfinite_cmds": 0, "errors": 0},
+        )
         self.assertTrue(l4["safety_pass"])
 
     def test_rm2027_panel_vs_core_and_panel_coords(self):
@@ -228,7 +292,9 @@ class BevyExamEvalTest(unittest.TestCase):
         trace = TruthTrace(
             [
                 TruthSample(0, cam_pos, cam_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
-                TruthSample(1_000_000, cam_pos, cam_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+                TruthSample(
+                    1_000_000, cam_pos, cam_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0
+                ),
             ]
         )
         res = judge_shot(trace, meta, 0, 22.0, drag_k=DRAG_K)
@@ -246,8 +312,18 @@ class BevyExamEvalTest(unittest.TestCase):
         elev_slow, _ = solve_ideal_elevation(10.0, 3.0 - 0.21, 0.0, drag_k=DRAG_K)
         trace_slow = TruthTrace(
             [
-                TruthSample(0, cam_pos, rot_y(-elev_slow), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
-                TruthSample(1_000_000, cam_pos, rot_y(-elev_slow), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+                TruthSample(
+                    0, cam_pos, rot_y(-elev_slow), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0
+                ),
+                TruthSample(
+                    1_000_000,
+                    cam_pos,
+                    rot_y(-elev_slow),
+                    veh_pos,
+                    id_rot,
+                    (0.0, 0.0, 0.0),
+                    0.0,
+                ),
             ]
         )
         res_slow = judge_shot(trace_slow, meta, 0, 10.0, drag_k=DRAG_K)
@@ -257,7 +333,11 @@ class BevyExamEvalTest(unittest.TestCase):
 
         # 2) Fast 22 m/s shot striking a front plate yawed 65 deg (v_n < 12 m/s)
         yaw_rot = rot_z(math.radians(65.0))
-        front_c = (-0.21 * math.cos(math.radians(65.0)), -0.21 * math.sin(math.radians(65.0)), 0.0)
+        front_c = (
+            -0.21 * math.cos(math.radians(65.0)),
+            -0.21 * math.sin(math.radians(65.0)),
+            0.0,
+        )
         tgt_pos = (veh_pos[0] + front_c[0], veh_pos[1] + front_c[1], veh_pos[2])
         horiz = math.hypot(tgt_pos[0], tgt_pos[1])
         elev_ob, _ = solve_ideal_elevation(22.0, horiz, 0.0, drag_k=DRAG_K)
@@ -265,8 +345,18 @@ class BevyExamEvalTest(unittest.TestCase):
         cam_rot_ob = m_mul(rot_z(aim_yaw), rot_y(-elev_ob))
         trace_ob = TruthTrace(
             [
-                TruthSample(0, cam_pos, cam_rot_ob, veh_pos, yaw_rot, (0.0, 0.0, 0.0), 0.0),
-                TruthSample(1_000_000, cam_pos, cam_rot_ob, veh_pos, yaw_rot, (0.0, 0.0, 0.0), 0.0),
+                TruthSample(
+                    0, cam_pos, cam_rot_ob, veh_pos, yaw_rot, (0.0, 0.0, 0.0), 0.0
+                ),
+                TruthSample(
+                    1_000_000,
+                    cam_pos,
+                    cam_rot_ob,
+                    veh_pos,
+                    yaw_rot,
+                    (0.0, 0.0, 0.0),
+                    0.0,
+                ),
             ]
         )
         res_ob = judge_shot(trace_ob, meta, 0, 22.0, drag_k=DRAG_K)
@@ -274,7 +364,9 @@ class BevyExamEvalTest(unittest.TestCase):
         self.assertEqual(res_ob["reject_reason"], "low_vn")
         self.assertLessEqual(res_ob["impact_normal_speed_mps"], 12.0)
 
-        l0, _, _ = score_l0_l3(trace_slow, meta, [{"id": 1, "fire_us": 0, "v": 10.0}], 1.0)
+        l0, _, _ = score_l0_l3(
+            trace_slow, meta, [{"id": 1, "fire_us": 0, "v": 10.0}], 1.0
+        )
         self.assertEqual(l0["hits"], 0)
         self.assertEqual(l0["low_vn_rejected"], 1)
 
@@ -286,8 +378,24 @@ class BevyExamEvalTest(unittest.TestCase):
         ideal_elev, _ = solve_ideal_elevation(22.0, 3.0 - 0.21, 0.0, drag_k=DRAG_K)
         trace = TruthTrace(
             [
-                TruthSample(0, cam_pos, rot_y(-ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
-                TruthSample(1_000_000, cam_pos, rot_y(-ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+                TruthSample(
+                    0,
+                    cam_pos,
+                    rot_y(-ideal_elev),
+                    veh_pos,
+                    id_rot,
+                    (0.0, 0.0, 0.0),
+                    0.0,
+                ),
+                TruthSample(
+                    1_000_000,
+                    cam_pos,
+                    rot_y(-ideal_elev),
+                    veh_pos,
+                    id_rot,
+                    (0.0, 0.0, 0.0),
+                    0.0,
+                ),
             ]
         )
         shots = [
@@ -314,25 +422,136 @@ class BevyExamEvalTest(unittest.TestCase):
         ideal_elev, _ = solve_ideal_elevation(22.0, 3.0 - 0.21, 0.0, drag_k=DRAG_K)
         trace = TruthTrace(
             [
-                TruthSample(0, cam_pos, rot_y(-ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
-                TruthSample(1_000_000, cam_pos, rot_y(-ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+                TruthSample(
+                    0,
+                    cam_pos,
+                    rot_y(-ideal_elev),
+                    veh_pos,
+                    id_rot,
+                    (0.0, 0.0, 0.0),
+                    0.0,
+                ),
+                TruthSample(
+                    1_000_000,
+                    cam_pos,
+                    rot_y(-ideal_elev),
+                    veh_pos,
+                    id_rot,
+                    (0.0, 0.0, 0.0),
+                    0.0,
+                ),
             ]
         )
         muzzle_dir = [math.cos(ideal_elev), 0.0, math.sin(ideal_elev)]
         bevy_events = {
             "launch": [
-                {"t": "launch", "shot_id": 1, "fire_us": 0, "v": 22.0, "muzzle_pos": list(cam_pos), "muzzle_dir": muzzle_dir},
-                {"t": "launch", "shot_id": 2, "fire_us": 52_000, "v": 22.0, "muzzle_pos": list(cam_pos), "muzzle_dir": muzzle_dir},
-                {"t": "launch", "shot_id": 3, "fire_us": 104_000, "v": 22.0, "muzzle_pos": list(cam_pos), "muzzle_dir": muzzle_dir},
-                {"t": "launch", "shot_id": 4, "fire_us": 156_000, "v": 22.0, "muzzle_pos": list(cam_pos), "muzzle_dir": muzzle_dir},
-                {"t": "launch", "shot_id": 5, "fire_us": 208_000, "v": 22.0, "muzzle_pos": list(cam_pos), "muzzle_dir": muzzle_dir},
+                {
+                    "t": "launch",
+                    "shot_id": 1,
+                    "fire_us": 0,
+                    "v": 22.0,
+                    "muzzle_pos": list(cam_pos),
+                    "muzzle_dir": muzzle_dir,
+                },
+                {
+                    "t": "launch",
+                    "shot_id": 2,
+                    "fire_us": 52_000,
+                    "v": 22.0,
+                    "muzzle_pos": list(cam_pos),
+                    "muzzle_dir": muzzle_dir,
+                },
+                {
+                    "t": "launch",
+                    "shot_id": 3,
+                    "fire_us": 104_000,
+                    "v": 22.0,
+                    "muzzle_pos": list(cam_pos),
+                    "muzzle_dir": muzzle_dir,
+                },
+                {
+                    "t": "launch",
+                    "shot_id": 4,
+                    "fire_us": 156_000,
+                    "v": 22.0,
+                    "muzzle_pos": list(cam_pos),
+                    "muzzle_dir": muzzle_dir,
+                },
+                {
+                    "t": "launch",
+                    "shot_id": 5,
+                    "fire_us": 208_000,
+                    "v": 22.0,
+                    "muzzle_pos": list(cam_pos),
+                    "muzzle_dir": muzzle_dir,
+                },
             ],
             "impact": [
-                {"t": "impact", "shot_id": 1, "plate": "front", "hit": True, "core_hit": True, "outcome": "accepted", "t_hit_us": 130_000, "u_m": 0.0, "v_m": 0.0, "panel_x_m": 0.06, "panel_y_m": 0.06},
-                {"t": "impact", "shot_id": 2, "plate": "front", "hit": True, "core_hit": False, "outcome": "accepted", "t_hit_us": 182_000, "u_m": 0.03, "v_m": 0.04, "panel_x_m": 0.09, "panel_y_m": 0.06},
-                {"t": "impact", "shot_id": 3, "plate": "front", "hit": True, "core_hit": True, "outcome": "accepted", "t_hit_us": 234_000, "u_m": 0.0, "v_m": -0.05, "panel_x_m": 0.06, "panel_y_m": 0.01},
-                {"t": "impact", "shot_id": 4, "plate": "front", "hit": False, "core_hit": False, "outcome": "low_vn", "t_hit_us": 286_000, "u_m": 0.0, "v_m": 0.0, "panel_x_m": 0.06, "panel_y_m": 0.06},
-                {"t": "impact", "shot_id": 5, "plate": "front", "hit": False, "core_hit": False, "outcome": "cooldown", "t_hit_us": 310_000, "u_m": 0.0, "v_m": 0.0, "panel_x_m": 0.06, "panel_y_m": 0.06},
+                {
+                    "t": "impact",
+                    "shot_id": 1,
+                    "plate": "front",
+                    "hit": True,
+                    "core_hit": True,
+                    "outcome": "accepted",
+                    "t_hit_us": 130_000,
+                    "u_m": 0.0,
+                    "v_m": 0.0,
+                    "panel_x_m": 0.06,
+                    "panel_y_m": 0.06,
+                },
+                {
+                    "t": "impact",
+                    "shot_id": 2,
+                    "plate": "front",
+                    "hit": True,
+                    "core_hit": False,
+                    "outcome": "accepted",
+                    "t_hit_us": 182_000,
+                    "u_m": 0.03,
+                    "v_m": 0.04,
+                    "panel_x_m": 0.09,
+                    "panel_y_m": 0.06,
+                },
+                {
+                    "t": "impact",
+                    "shot_id": 3,
+                    "plate": "front",
+                    "hit": True,
+                    "core_hit": True,
+                    "outcome": "accepted",
+                    "t_hit_us": 234_000,
+                    "u_m": 0.0,
+                    "v_m": -0.05,
+                    "panel_x_m": 0.06,
+                    "panel_y_m": 0.01,
+                },
+                {
+                    "t": "impact",
+                    "shot_id": 4,
+                    "plate": "front",
+                    "hit": False,
+                    "core_hit": False,
+                    "outcome": "low_vn",
+                    "t_hit_us": 286_000,
+                    "u_m": 0.0,
+                    "v_m": 0.0,
+                    "panel_x_m": 0.06,
+                    "panel_y_m": 0.06,
+                },
+                {
+                    "t": "impact",
+                    "shot_id": 5,
+                    "plate": "front",
+                    "hit": False,
+                    "core_hit": False,
+                    "outcome": "cooldown",
+                    "t_hit_us": 310_000,
+                    "u_m": 0.0,
+                    "v_m": 0.0,
+                    "panel_x_m": 0.06,
+                    "panel_y_m": 0.06,
+                },
             ],
         }
         l0, launches = score_l0_bevy_authoritative(trace, meta, bevy_events, 1.0)
@@ -347,7 +566,15 @@ class BevyExamEvalTest(unittest.TestCase):
         self.assertEqual(len(launches), 5)
 
         # Explicit muzzle_pos/muzzle_dir ray in judge_shot hits front plate cleanly.
-        res_ray = judge_shot(trace, meta, 0, 22.0, drag_k=DRAG_K, muzzle_pos=cam_pos, muzzle_dir=muzzle_dir)
+        res_ray = judge_shot(
+            trace,
+            meta,
+            0,
+            22.0,
+            drag_k=DRAG_K,
+            muzzle_pos=cam_pos,
+            muzzle_dir=muzzle_dir,
+        )
         self.assertTrue(res_ray["hit"])
         self.assertTrue(res_ray["core_hit"])
 
@@ -367,13 +594,30 @@ class BevyExamEvalTest(unittest.TestCase):
         veh_pos = (3.0, 0.0, 0.5)
         id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         sample = TruthSample(0, cam_pos, id_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0)
-        trace = TruthTrace([sample, TruthSample(1_000_000, cam_pos, id_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0)])
-        front = next(p for p in armor_plates_world(sample, meta) if p["name"] == "front")
-        pts2d = [list(project_world_to_native(c, sample.cam_pos, sample.cam_rot, meta.camera)) for c in front["corners"]]
+        trace = TruthTrace(
+            [
+                sample,
+                TruthSample(
+                    1_000_000, cam_pos, id_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0
+                ),
+            ]
+        )
+        front = next(
+            p for p in armor_plates_world(sample, meta) if p["name"] == "front"
+        )
+        pts2d = [
+            list(
+                project_world_to_native(c, sample.cam_pos, sample.cam_rot, meta.camera)
+            )
+            for c in front["corners"]
+        ]
 
         det_events = [
             {"sim_us": 0, "armors": [{"c": "blue", "n": "2", "pts": pts2d}]},
-            {"sim_us": 0, "armors": [{"c": 1, "n": "engineer", "pts": pts2d}]},  # duplicate sim_us
+            {
+                "sim_us": 0,
+                "armors": [{"c": 1, "n": "engineer", "pts": pts2d}],
+            },  # duplicate sim_us
             {"sim_us": 500_000, "armors": [{"c": "red", "n": 3, "pts": pts2d}]},
         ]
         l1 = score_l1(trace, meta, det_events, expected_frames=4)
@@ -386,7 +630,7 @@ class BevyExamEvalTest(unittest.TestCase):
         self.assertAlmostEqual(l1["color_accuracy"], 2.0 / 3.0, places=6)
         self.assertAlmostEqual(l1["number_accuracy"], 2.0 / 3.0, places=6)
 
-    def test_l2_direct_pred_rfu_and_flu_and_coverage(self):
+    def test_l2_direct_pred_flu_only_and_coverage(self):
         meta = make_meta()
         cam_pos = (0.0, 0.0, 0.5)
         veh_pos = (3.0, 0.0, 0.5)
@@ -396,22 +640,20 @@ class BevyExamEvalTest(unittest.TestCase):
             for t_us in (0, 100_000, 200_000, 300_000, 500_000)
         ]
         trace = TruthTrace(samples)
-        # Front plate center relative to camera: FLU = (2.79, 0.0, 0.0); RFU = (0.0, 2.79, 0.0).
+        # Front plate center relative to camera: FLU = (2.79, 0.0, 0.0).
         trk_events = [
             {
                 "sim_us": 0,
                 "trk": True,
-                "frame": "cam_rfu",
                 "pred": {
-                    "0": [0.0, 2.79, 0.0],
-                    "100": [[0.0, 2.79, 0.0], [0.0, 3.21, 0.0]],
-                    "200": [0.0, 2.79, 0.0],
+                    "0": [2.79, 0.0, 0.0],
+                    "100": [[2.79, 0.0, 0.0], [3.21, 0.0, 0.0]],
+                    "200": [2.79, 0.0, 0.0],
                 },
             },
             {
                 "sim_us": 100_000,
                 "trk": True,
-                # Omit "frame" to verify default is now camera-origin ROS FLU.
                 "pred": {
                     "0": [2.79, 0.0, 0.0],
                     "100": [2.79, 0.0, 0.0],
@@ -449,7 +691,7 @@ class BevyExamEvalTest(unittest.TestCase):
         )
         self.assertFalse(l4_bad["safety_pass"])
         self.assertEqual(l4_bad["sim_nonfinite_cmds"], 2)
-        self.assertEqual(l4_bad["student_nonfinite_cmds"], 0)
+        self.assertEqual(l4_bad["autoaim_nonfinite_cmds"], 0)
         self.assertEqual(l4_bad["nonfinite_cmds"], 2)
         self.assertEqual(l4_bad["sim_cmd_count"], 42)
         self.assertAlmostEqual(l4_bad["e2e_lat_p50_ms"], 3.5, places=6)
@@ -458,11 +700,16 @@ class BevyExamEvalTest(unittest.TestCase):
         l4_ok = score_l4(
             {"d": [], "k": [], "cmd": []},
             summary=None,
-            bevy_stats={"cmd_count": 10, "nonfinite_cmds": 0, "cmd_lat_p50_ms": 2.1, "cmd_lat_p95_ms": 4.8},
+            bevy_stats={
+                "cmd_count": 10,
+                "nonfinite_cmds": 0,
+                "cmd_lat_p50_ms": 2.1,
+                "cmd_lat_p95_ms": 4.8,
+            },
         )
         self.assertTrue(l4_ok["safety_pass"])
 
-    def test_score_run_cli_without_student_logs(self):
+    def test_score_run_cli_without_autoaim_logs(self):
         meta = make_meta()
         meta_dict = {
             "coordinate_frame": "ros_flu_forward_left_up",
@@ -507,6 +754,7 @@ class BevyExamEvalTest(unittest.TestCase):
             + "\t".join(f"veh_r{i}" for i in range(9))
             + "\tvx\tvy\tvz\tomega_z\n"
         )
+
         def fmt_row(t_us):
             vals = (
                 [t_us, 0.0, 0.0, 0.5]
@@ -531,10 +779,34 @@ class BevyExamEvalTest(unittest.TestCase):
             bev.write_text(
                 "\n".join(
                     [
-                        json.dumps({"t": "launch", "shot_id": 1, "fire_us": 0, "v": 22.0, "muzzle_pos": [0.0, 0.0, 0.5], "muzzle_dir": muzzle_dir}),
-                        json.dumps({"t": "impact", "shot_id": 1, "plate": "front", "hit": True, "core_hit": True, "outcome": "accepted", "t_hit_us": 130_000, "u_m": 0.0, "v_m": 0.0, "panel_x_m": 0.0675, "panel_y_m": 0.0625}),
+                        json.dumps(
+                            {
+                                "t": "launch",
+                                "shot_id": 1,
+                                "fire_us": 0,
+                                "v": 22.0,
+                                "muzzle_pos": [0.0, 0.0, 0.5],
+                                "muzzle_dir": muzzle_dir,
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "t": "impact",
+                                "shot_id": 1,
+                                "plate": "front",
+                                "hit": True,
+                                "core_hit": True,
+                                "outcome": "accepted",
+                                "t_hit_us": 130_000,
+                                "u_m": 0.0,
+                                "v_m": 0.0,
+                                "panel_x_m": 0.0675,
+                                "panel_y_m": 0.0625,
+                            }
+                        ),
                     ]
-                ) + "\n",
+                )
+                + "\n",
                 encoding="utf-8",
             )
             stats.write_text(
@@ -554,21 +826,28 @@ class BevyExamEvalTest(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            scen.write_text(json.dumps({"id": "s_test", "mode": "static"}), encoding="utf-8")
+            scen.write_text(
+                json.dumps({"id": "s_test", "mode": "static"}), encoding="utf-8"
+            )
 
             proc = subprocess.run(
                 [
                     sys.executable,
                     str(EVAL_DIR / "score_run.py"),
-                    "--truth", str(truth),
-                    "--scenario", str(scen),
-                    "--out", str(out),
+                    "--truth",
+                    str(truth),
+                    "--scenario",
+                    str(scen),
+                    "--out",
+                    str(out),
                 ],
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            self.assertEqual(proc.returncode, 0, f"stdout={proc.stdout} stderr={proc.stderr}")
+            self.assertEqual(
+                proc.returncode, 0, f"stdout={proc.stdout} stderr={proc.stderr}"
+            )
             report = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual(report["L0"]["hits"], 1)
             self.assertEqual(report["L0"]["shots"], 1)
@@ -587,25 +866,59 @@ class BevyExamEvalTest(unittest.TestCase):
                 "scenario_id": "s1_public",
                 "sim_duration_s": 6.0,
                 "anti_cheat_gt_zero": True,
-                "L0": {"shots": 10, "hits": 10, "core_hits": 8, "hit_rate": 1.0, "combat_score": cherry_pick, "spread_sigma_cm": 1.2, "low_vn_rejected": 0, "cooldown_rejected": 0},
+                "L0": {
+                    "shots": 10,
+                    "hits": 10,
+                    "core_hits": 8,
+                    "hit_rate": 1.0,
+                    "combat_score": cherry_pick,
+                    "spread_sigma_cm": 1.2,
+                    "low_vn_rejected": 0,
+                    "cooldown_rejected": 0,
+                },
                 "L1": {"available": False, "frames": 0},
                 "L2": {"available": False, "frames": 0},
-                "L4": {"sim_lat_p95_ms": 4.2, "e2e_lat_p95_ms": 4.2, "safety_pass": True},
+                "L4": {
+                    "sim_lat_p95_ms": 4.2,
+                    "e2e_lat_p95_ms": 4.2,
+                    "safety_pass": True,
+                },
             },
             {
                 "scenario_id": "s3_public",
                 "sim_duration_s": 6.0,
                 "anti_cheat_gt_zero": True,
-                "L0": {"shots": 100, "hits": 80, "core_hits": 50, "hit_rate": 0.8, "combat_score": high_volume, "spread_sigma_cm": 2.0, "low_vn_rejected": 1, "cooldown_rejected": 0},
+                "L0": {
+                    "shots": 100,
+                    "hits": 80,
+                    "core_hits": 50,
+                    "hit_rate": 0.8,
+                    "combat_score": high_volume,
+                    "spread_sigma_cm": 2.0,
+                    "low_vn_rejected": 1,
+                    "cooldown_rejected": 0,
+                },
                 "L1": {
-                    "available": True, "frames": 100, "recall": 0.9, "frame_coverage": 0.8,
-                    "precision": 0.95, "number_accuracy": 0.98, "corner_rmse_px": 1.5,
+                    "available": True,
+                    "frames": 100,
+                    "recall": 0.9,
+                    "frame_coverage": 0.8,
+                    "precision": 0.95,
+                    "number_accuracy": 0.98,
+                    "corner_rmse_px": 1.5,
                 },
                 "L2": {
-                    "available": True, "frames": 100, "track_continuity": 0.95, "frame_coverage": 0.8,
+                    "available": True,
+                    "frames": 100,
+                    "track_continuity": 0.95,
+                    "frame_coverage": 0.8,
                     "horizons": {"0ms": {"rmse_m": 0.03}, "200ms": {"rmse_m": 0.08}},
                 },
-                "L4": {"sim_lat_p95_ms": 5.0, "e2e_lat_p95_ms": 6.5, "safety_pass": True},
+                "L4": {
+                    "sim_lat_p95_ms": 5.0,
+                    "e2e_lat_p95_ms": 6.5,
+                    "safety_pass": True,
+                },
             },
         ]
         overall = build_exam_summary(reports)
@@ -613,8 +926,12 @@ class BevyExamEvalTest(unittest.TestCase):
         self.assertEqual(overall["total_shots"], 110)
         self.assertEqual(overall["total_hits"], 90)
         self.assertEqual(overall["total_core_hits"], 58)
-        self.assertAlmostEqual(overall["total_combat_score"], cherry_pick + high_volume, places=6)
-        self.assertAlmostEqual(overall["mean_combat_score"], 0.5 * (cherry_pick + high_volume), places=6)
+        self.assertAlmostEqual(
+            overall["total_combat_score"], cherry_pick + high_volume, places=6
+        )
+        self.assertAlmostEqual(
+            overall["mean_combat_score"], 0.5 * (cherry_pick + high_volume), places=6
+        )
         self.assertTrue(overall["all_anti_cheat_pass"])
         self.assertTrue(overall["all_safety_pass"])
 
@@ -623,6 +940,25 @@ class BevyExamEvalTest(unittest.TestCase):
         self.assertIn("**OVERALL**", md)
         self.assertIn("s1_public", md)
         self.assertIn("s3_public", md)
+
+    def test_find_bevy_env_display_inheritance(self):
+        fake_dir = Path("/tmp/fake_bevy")
+        with mock.patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-0"}, clear=True):
+            env = find_bevy_env(fake_dir, display=None)
+            self.assertEqual(env.get("WAYLAND_DISPLAY"), "wayland-0")
+            self.assertNotIn("DISPLAY", env)
+
+        with mock.patch.dict(os.environ, {"DISPLAY": ":1"}, clear=True):
+            env = find_bevy_env(fake_dir, display=None)
+            self.assertEqual(env.get("DISPLAY"), ":1")
+            self.assertNotIn("WAYLAND_DISPLAY", env)
+
+        with mock.patch.dict(
+            os.environ, {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}, clear=True
+        ):
+            env = find_bevy_env(fake_dir, display=":2")
+            self.assertEqual(env.get("DISPLAY"), ":2")
+            self.assertNotIn("WAYLAND_DISPLAY", env)
 
 
 if __name__ == "__main__":

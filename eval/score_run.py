@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """Offline L0-L4 scorer for Bevy S1-S3 closed-loop exam runs."""
+
 import argparse
 import json
 import math
-from pathlib import Path
 import sys
+from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from ballistics import DRAG_K, judge_shot  # noqa: E402
-from geometry import (  # noqa: E402
+from ballistics import DRAG_K, judge_shot
+from geometry import (
     TruthMeta,
     TruthTrace,
     armor_plates_world,
-    flu_to_rfu,
     plate_of_target_aim,
     rfu_to_flu,
     v_norm,
@@ -34,8 +34,8 @@ def percentile(values, p):
         return None
     s = sorted(values)
     idx = p * (len(s) - 1)
-    lo = int(math.floor(idx))
-    hi = int(math.ceil(idx))
+    lo = math.floor(idx)
+    hi = math.ceil(idx)
     if lo == hi:
         return s[lo]
     return s[lo] + (idx - lo) * (s[hi] - s[lo])
@@ -58,7 +58,14 @@ def normalize_armor_color(val):
         return {0: "red", 1: "blue"}.get(int(val), str(int(val)))
     if isinstance(val, str):
         s = val.strip().lower()
-        aliases = {"0": "red", "r": "red", "red": "red", "1": "blue", "b": "blue", "blue": "blue"}
+        aliases = {
+            "0": "red",
+            "r": "red",
+            "red": "red",
+            "1": "blue",
+            "b": "blue",
+            "blue": "blue",
+        }
         return aliases.get(s, s if s else None)
     return None
 
@@ -91,8 +98,8 @@ def _is_finite_num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
-def _parse_pred_points(raw, frame="cam_flu", target_is_flu=True):
-    """Parse [x,y,z] or [[x,y,z], ...] and align to the ground-truth camera-origin frame."""
+def _parse_pred_points(raw):
+    """Parse [x,y,z] or [[x,y,z], ...] in camera-origin FLU (x forward, y left, z up)."""
     if not isinstance(raw, (list, tuple)) or not raw:
         return []
     if len(raw) == 3 and all(_is_finite_num(v) for v in raw):
@@ -100,19 +107,12 @@ def _parse_pred_points(raw, frame="cam_flu", target_is_flu=True):
     else:
         raw_list = raw
     pts = []
-    src_is_rfu = frame in ("cam_rfu", "rfu", "w_aim")
     for item in raw_list:
         if not isinstance(item, (list, tuple)) or len(item) != 3:
             continue
         if not all(_is_finite_num(v) for v in item):
             continue
-        p = (float(item[0]), float(item[1]), float(item[2]))
-        if target_is_flu and src_is_rfu:
-            pts.append(rfu_to_flu(p))
-        elif (not target_is_flu) and (not src_is_rfu):
-            pts.append(flu_to_rfu(p))
-        else:
-            pts.append(p)
+        pts.append((float(item[0]), float(item[1]), float(item[2])))
     return pts
 
 
@@ -132,7 +132,10 @@ def load_events(path):
             ev = json.loads(line)
         except json.JSONDecodeError:
             if idx == last_idx:
-                print(f"[score] ignoring truncated final JSONL line in {path}", file=sys.stderr)
+                print(
+                    f"[score] ignoring truncated final JSONL line in {path}",
+                    file=sys.stderr,
+                )
                 break
             raise
         kind = ev.get("t")
@@ -202,7 +205,9 @@ def score_l0_bevy_authoritative(trace, meta, bevy_events, duration_s):
             hits += 1
             if imp.get("core_hit"):
                 core_hits += 1
-            hit_dists_cm.append(math.hypot(float(imp["u_m"]), float(imp["v_m"])) * 100.0)
+            hit_dists_cm.append(
+                math.hypot(float(imp["u_m"]), float(imp["v_m"])) * 100.0
+            )
             hit_panel_xy.append((float(imp["panel_x_m"]), float(imp["panel_y_m"])))
             hit_times_us.append(int(imp["t_hit_us"]))
         else:
@@ -271,7 +276,7 @@ def score_l0_l3(trace, meta, shots, duration_s, drag_k=DRAG_K):
         res["fire_us"] = fire_us
         shot_results.append(res)
 
-    min_interval_us = int(round(meta.min_detection_interval_s * 1e6))
+    min_interval_us = round(meta.min_detection_interval_s * 1e6)
     plate_last_hit_us = {}
     hits = 0
     core_hits = 0
@@ -287,7 +292,10 @@ def score_l0_l3(trace, meta, shots, duration_s, drag_k=DRAG_K):
     for res in sorted(shot_results, key=lambda r: (r["impact_us"], r["shot_id"])):
         if res["hit"]:
             last_us = plate_last_hit_us.get(res["plate"])
-            if last_us is not None and (res["impact_us"] - last_us) < min_interval_us - 1:
+            if (
+                last_us is not None
+                and (res["impact_us"] - last_us) < min_interval_us - 1
+            ):
                 res["hit"] = False
                 res["core_hit"] = False
                 res["reject_reason"] = "cooldown"
@@ -300,7 +308,10 @@ def score_l0_l3(trace, meta, shots, duration_s, drag_k=DRAG_K):
                 hits += 1
                 if res.get("core_hit"):
                     core_hits += 1
-                if res.get("panel_x_m") is not None and res.get("panel_y_m") is not None:
+                if (
+                    res.get("panel_x_m") is not None
+                    and res.get("panel_y_m") is not None
+                ):
                     hit_panel_xy.append((res["panel_x_m"], res["panel_y_m"]))
                 hit_dists_cm.append(res["miss_dist_m"] * 100.0)
                 if ttfh_s is None:
@@ -359,14 +370,18 @@ def score_l0_l3(trace, meta, shots, duration_s, drag_k=DRAG_K):
     return l0, l3, shot_results
 
 
-def score_l1(trace, meta, det_events, target_color=None, target_number=None, expected_frames=None):
+def score_l1(
+    trace, meta, det_events, target_color=None, target_number=None, expected_frames=None
+):
     if target_color is None:
         target_color = meta.target_color
     if target_number is None:
         target_number = meta.target_number
     target_color_norm = normalize_armor_color(target_color)
     target_number_norm = normalize_armor_number(target_number)
-    valid_events = [ev for ev in det_events if trace.min_us <= int(ev["sim_us"]) <= trace.max_us]
+    valid_events = [
+        ev for ev in det_events if trace.min_us <= int(ev["sim_us"]) <= trace.max_us
+    ]
     unique_frames = len({int(ev["sim_us"]) for ev in valid_events})
     frame_coverage = (
         unique_frames / expected_frames
@@ -396,7 +411,10 @@ def score_l1(trace, meta, det_events, target_color=None, target_number=None, exp
                 continue
             for gi, gt in enumerate(gt_plates):
                 dists = [
-                    math.hypot(pts[k][0] - gt["corners_2d"][k][0], pts[k][1] - gt["corners_2d"][k][1])
+                    math.hypot(
+                        pts[k][0] - gt["corners_2d"][k][0],
+                        pts[k][1] - gt["corners_2d"][k][1],
+                    )
                     for k in range(4)
                 ]
                 mean_d = sum(dists) / 4.0
@@ -427,7 +445,9 @@ def score_l1(trace, meta, det_events, target_color=None, target_number=None, exp
     n_frames = len(valid_events)
     fp = total_pred - tp
     recall = (tp / total_gt) if total_gt > 0 else 0.0
-    effective_recall = recall * min(1.0, frame_coverage) if frame_coverage is not None else recall
+    effective_recall = (
+        recall * min(1.0, frame_coverage) if frame_coverage is not None else recall
+    )
     return {
         "available": (n_frames > 0),
         "frames": n_frames,
@@ -449,9 +469,13 @@ def score_l1(trace, meta, det_events, target_color=None, target_number=None, exp
 
 
 def score_l2(trace, meta, trk_events, expected_frames=None):
-    valid_frames = [ev for ev in trk_events if trace.min_us <= int(ev["sim_us"]) <= trace.max_us]
+    valid_frames = [
+        ev for ev in trk_events if trace.min_us <= int(ev["sim_us"]) <= trace.max_us
+    ]
     unique_frames = len({int(ev["sim_us"]) for ev in valid_frames})
-    unique_tracking_frames = len({int(ev["sim_us"]) for ev in valid_frames if ev.get("trk")})
+    unique_tracking_frames = len(
+        {int(ev["sim_us"]) for ev in valid_frames if ev.get("trk")}
+    )
     tracking_frames = sum(1 for ev in valid_frames if ev.get("trk"))
     continuity = (tracking_frames / len(valid_frames)) if valid_frames else 0.0
     frame_coverage = (
@@ -479,14 +503,12 @@ def score_l2(trace, meta, trk_events, expected_frames=None):
         pred_map = ev.get("pred")
         if isinstance(pred_map, dict):
             saw_direct = True
-            default_frame = "cam_flu" if meta.is_flu else "cam_rfu"
-            frame = str(ev.get("frame", default_frame)).strip().lower()
             for h_ms in HORIZONS_MS:
                 fut_us = sim_us + h_ms * 1000
                 if fut_us > trace.max_us:
                     continue
                 raw = pred_map.get(str(h_ms), pred_map.get(h_ms))
-                cands = _parse_pred_points(raw, frame, target_is_flu=meta.is_flu)
+                cands = _parse_pred_points(raw)
                 if not cands:
                     continue
                 sample_fut = trace.at(fut_us)
@@ -501,7 +523,11 @@ def score_l2(trace, meta, trk_events, expected_frames=None):
                 )
                 err_m = min(v_norm(v_sub(chosen_pred, g)) for g in gt_plates_aim)
                 horizon_errs[h_ms].append(err_m)
-                if h_ms == 0 and convergence_time_s is None and err_m <= CONVERGENCE_THRESH_M:
+                if (
+                    h_ms == 0
+                    and convergence_time_s is None
+                    and err_m <= CONVERGENCE_THRESH_M
+                ):
                     convergence_time_s = (sim_us - first_us) * 1e-6
             continue
 
@@ -522,7 +548,9 @@ def score_l2(trace, meta, trk_events, expected_frames=None):
                 world_to_aim_point(p["center"], sample_now.cam_pos)
                 for p in armor_plates_world(sample_fut, meta)
             ]
-            pred_plates = [plate_of_target_aim(ev, idx, dt_s) for idx in range(armors_num)]
+            pred_plates = [
+                plate_of_target_aim(ev, idx, dt_s) for idx in range(armors_num)
+            ]
             if meta.is_flu:
                 pred_plates = [rfu_to_flu(p) for p in pred_plates]
             if armors_num == 1:
@@ -531,7 +559,11 @@ def score_l2(trace, meta, trk_events, expected_frames=None):
                 chosen_pred = min(pred_plates, key=lambda p: math.hypot(p[0], p[1]))
             err_m = min(v_norm(v_sub(chosen_pred, g)) for g in gt_plates_aim)
             horizon_errs[h_ms].append(err_m)
-            if h_ms == 0 and convergence_time_s is None and err_m <= CONVERGENCE_THRESH_M:
+            if (
+                h_ms == 0
+                and convergence_time_s is None
+                and err_m <= CONVERGENCE_THRESH_M
+            ):
                 convergence_time_s = (sim_us - first_us) * 1e-6
 
     if saw_direct and saw_legacy:
@@ -544,7 +576,11 @@ def score_l2(trace, meta, trk_events, expected_frames=None):
         eval_mode = "none"
 
     horizons = {
-        f"{h}ms": {"rmse_m": rmse(vals), "p95_m": percentile(vals, 0.95), "samples": len(vals)}
+        f"{h}ms": {
+            "rmse_m": rmse(vals),
+            "p95_m": percentile(vals, 0.95),
+            "samples": len(vals),
+        }
         for h, vals in horizon_errs.items()
     }
     return {
@@ -566,14 +602,20 @@ def score_l2(trace, meta, trk_events, expected_frames=None):
 def score_l4(events, summary=None, bevy_stats=None):
     summary = summary or {}
     bevy_stats = bevy_stats or {}
-    det_lats = [ev["lat_us"] * 1e-3 for ev in events.get("d", []) if ev.get("lat_us", -1) >= 0]
-    trk_lats = [ev["lat_us"] * 1e-3 for ev in events.get("k", []) if ev.get("lat_us", -1) >= 0]
-    cmd_lats = [ev["lat_us"] * 1e-3 for ev in events.get("cmd", []) if ev.get("lat_us", -1) >= 0]
-    student_nonfinite = int(summary.get("nonfinite_cmds", 0)) + sum(
+    det_lats = [
+        ev["lat_us"] * 1e-3 for ev in events.get("d", []) if ev.get("lat_us", -1) >= 0
+    ]
+    trk_lats = [
+        ev["lat_us"] * 1e-3 for ev in events.get("k", []) if ev.get("lat_us", -1) >= 0
+    ]
+    cmd_lats = [
+        ev["lat_us"] * 1e-3 for ev in events.get("cmd", []) if ev.get("lat_us", -1) >= 0
+    ]
+    autoaim_nonfinite = int(summary.get("nonfinite_cmds", 0)) + sum(
         1 for ev in events.get("cmd", []) if not ev.get("finite", True)
     )
     sim_nonfinite = int(bevy_stats.get("nonfinite_cmds", 0))
-    nonfinite = student_nonfinite + sim_nonfinite
+    nonfinite = autoaim_nonfinite + sim_nonfinite
     errors = int(summary.get("errors", 0))
     sim_lat_p50_ms = bevy_stats.get("cmd_lat_p50_ms")
     sim_lat_p95_ms = bevy_stats.get("cmd_lat_p95_ms")
@@ -589,7 +631,7 @@ def score_l4(events, summary=None, bevy_stats=None):
         "sim_lat_p50_ms": sim_lat_p50_ms,
         "sim_lat_p95_ms": sim_lat_p95_ms,
         "sim_cmd_count": int(bevy_stats.get("cmd_count", 0)),
-        "student_nonfinite_cmds": student_nonfinite,
+        "autoaim_nonfinite_cmds": autoaim_nonfinite,
         "sim_nonfinite_cmds": sim_nonfinite,
         "nonfinite_cmds": nonfinite,
         "errors": errors,
@@ -611,8 +653,16 @@ def main():
     args = parser.parse_args()
 
     meta_path = args.meta if args.meta else Path(str(args.truth) + ".meta.json")
-    stats_path = args.bevy_stats if args.bevy_stats else Path(str(args.truth) + ".bevy_stats.json")
-    bevy_events_path = args.bevy_events if args.bevy_events else Path(str(args.truth) + ".bevy_events.jsonl")
+    stats_path = (
+        args.bevy_stats
+        if args.bevy_stats
+        else Path(str(args.truth) + ".bevy_stats.json")
+    )
+    bevy_events_path = (
+        args.bevy_events
+        if args.bevy_events
+        else Path(str(args.truth) + ".bevy_events.jsonl")
+    )
     if not meta_path.is_file():
         raise FileNotFoundError(f"missing truth metadata: {meta_path}")
 
@@ -638,13 +688,15 @@ def main():
     expected_frames = (
         int(bevy_stats["rendered_frames"])
         if (bevy_stats and int(bevy_stats.get("rendered_frames", 0)) > 0)
-        else max(1, int(round(duration_s * 250.0)))
+        else max(1, round(duration_s * 250.0))
     )
 
     rk4_crosscheck = None
     if bevy_events_path.is_file():
         bevy_events = load_bevy_events(bevy_events_path)
-        l0, launches_for_l3 = score_l0_bevy_authoritative(trace, meta, bevy_events, duration_s)
+        l0, launches_for_l3 = score_l0_bevy_authoritative(
+            trace, meta, bevy_events, duration_s
+        )
         rk4_l0, l3, shot_results = score_l0_l3(trace, meta, launches_for_l3, duration_s)
         rk4_crosscheck = {
             "shots": rk4_l0["shots"],
@@ -666,7 +718,9 @@ def main():
     if args.baseline and args.baseline.is_file():
         base = json.loads(args.baseline.read_text(encoding="utf-8"))
         base_cs = base.get("L0", {}).get("combat_score", 0.0)
-        l0["combat_score_norm_100"] = (100.0 * l0["combat_score"] / base_cs) if base_cs > 0 else None
+        l0["combat_score_norm_100"] = (
+            (100.0 * l0["combat_score"] / base_cs) if base_cs > 0 else None
+        )
 
     report = {
         "scenario_id": scenario.get("id", args.scenario.stem),
@@ -685,7 +739,9 @@ def main():
         report["bevy_physics"] = bevy_stats
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    args.out.write_text(
+        json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
     aux_str = ""
     if rk4_crosscheck is not None:
         aux_str = (
@@ -695,31 +751,49 @@ def main():
     elif "bevy_physics" in report:
         bp = report["bevy_physics"]
         aux_str = f" bevy={bp.get('accurate_hits', 0)}/{bp.get('launches', 0)}"
-    sigma_str = f"{l0['spread_sigma_cm']:.2f}cm" if l0["spread_sigma_cm"] is not None else "n/a"
+    sigma_str = (
+        f"{l0['spread_sigma_cm']:.2f}cm" if l0["spread_sigma_cm"] is not None else "n/a"
+    )
     if l1.get("available"):
-        cov1 = f"{l1['frame_coverage']*100:.1f}%" if l1.get("frame_coverage") is not None else "n/a"
+        cov1 = (
+            f"{l1['frame_coverage'] * 100:.1f}%"
+            if l1.get("frame_coverage") is not None
+            else "n/a"
+        )
         l1_str = (
-            f"L1: rec={l1['recall']*100:.1f}% cov={cov1} prec={l1['precision']*100:.1f}% "
-            f"num={l1['number_accuracy']*100:.1f}% rmse={l1['corner_rmse_px'] if l1['corner_rmse_px'] is not None else -1:.2f}px"
+            f"L1: rec={l1['recall'] * 100:.1f}% cov={cov1} prec={l1['precision'] * 100:.1f}% "
+            f"num={l1['number_accuracy'] * 100:.1f}% rmse={l1['corner_rmse_px'] if l1['corner_rmse_px'] is not None else -1:.2f}px"
         )
     else:
         l1_str = "L1: n/a"
     if l2.get("available"):
-        cov2 = f"{l2['frame_coverage']*100:.1f}%" if l2.get("frame_coverage") is not None else "n/a"
+        cov2 = (
+            f"{l2['frame_coverage'] * 100:.1f}%"
+            if l2.get("frame_coverage") is not None
+            else "n/a"
+        )
         h0 = l2["horizons"]["0ms"]["rmse_m"]
         h200 = l2["horizons"]["200ms"]["rmse_m"]
         l2_str = (
-            f"L2: cont={l2['track_continuity']*100:.1f}% cov={cov2} "
+            f"L2: cont={l2['track_continuity'] * 100:.1f}% cov={cov2} "
             f"0ms={f'{h0:.3f}m' if h0 is not None else 'n/a'} "
             f"200ms={f'{h200:.3f}m' if h200 is not None else 'n/a'}"
         )
     else:
         l2_str = "L2: n/a"
-    lat_str = f"{l4['e2e_lat_p95_ms']:.2f}ms" if l4.get("e2e_lat_p95_ms") is not None else "n/a"
-    sim_lat_str = f"{l4['sim_lat_p95_ms']:.2f}ms" if l4.get("sim_lat_p95_ms") is not None else "n/a"
+    lat_str = (
+        f"{l4['e2e_lat_p95_ms']:.2f}ms"
+        if l4.get("e2e_lat_p95_ms") is not None
+        else "n/a"
+    )
+    sim_lat_str = (
+        f"{l4['sim_lat_p95_ms']:.2f}ms"
+        if l4.get("sim_lat_p95_ms") is not None
+        else "n/a"
+    )
     print(
         f"[score] {report['scenario_id']} ref={l0.get('referee')} dur={duration_s:.2f}s "
-        f"L0: hits={l0['hits']}/{l0['shots']} ({l0['hit_rate']*100:.1f}%) "
+        f"L0: hits={l0['hits']}/{l0['shots']} ({l0['hit_rate'] * 100:.1f}%) "
         f"core={l0['core_hits']}/{l0['shots']} rej(lv={l0['low_vn_rejected']},cd={l0['cooldown_rejected']}) "
         f"sigma={sigma_str} cs={l0['combat_score']:.2f}{aux_str} | "
         f"{l1_str} | {l2_str} | "

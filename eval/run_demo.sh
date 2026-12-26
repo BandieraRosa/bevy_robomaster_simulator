@@ -2,15 +2,14 @@
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then
-  echo "Usage: $0 <student_executable> [args...]" >&2
-  echo "Example: $0 ../bsp-bevy-autoaim/build/release/rm_auto_aim_bevy" >&2
-  echo "Example: $0 ../autoaim-demo/build/autoaim_demo" >&2
+  echo "Usage: $0 <autoaim_executable> [args...]" >&2
+  echo "Example: $0 /path/to/your_autoaim [args...]" >&2
   exit 1
 fi
 
-STUDENT_BIN="$1"
-if [[ ! -x "${STUDENT_BIN}" ]]; then
-  echo "Missing or non-executable student program: ${STUDENT_BIN}" >&2
+AUTOAIM_BIN="$1"
+if [[ ! -x "${AUTOAIM_BIN}" ]] && ! command -v "${AUTOAIM_BIN}" >/dev/null 2>&1; then
+  echo "Missing or non-executable auto-aim program: ${AUTOAIM_BIN}" >&2
   exit 1
 fi
 
@@ -22,17 +21,18 @@ if [[ ! -x "${BEVY_BIN}" ]]; then
   exit 1
 fi
 
-STUDENT_PID=""
+AUTOAIM_PID=""
 cleanup() {
-  if [[ -n "${STUDENT_PID}" ]] && kill -0 "${STUDENT_PID}" 2>/dev/null; then
-    kill "${STUDENT_PID}" 2>/dev/null || true
-    wait "${STUDENT_PID}" 2>/dev/null || true
+  if [[ -n "${AUTOAIM_PID}" ]] && kill -0 "${AUTOAIM_PID}" 2>/dev/null; then
+    kill "${AUTOAIM_PID}" 2>/dev/null || true
+    wait "${AUTOAIM_PID}" 2>/dev/null || true
   fi
 }
 trap cleanup EXIT INT TERM
 
+rm -f /tmp/talos_ipc_meta /tmp/talos_ipc_image_pool
 "$@" &
-STUDENT_PID=$!
+AUTOAIM_PID=$!
 
 cd "${BEVY_DIR}"
 BEVY_DYLIB_SO="$(find "${BEVY_DIR}/target/release" -name 'libbevy_dylib.so' -print -quit || true)"

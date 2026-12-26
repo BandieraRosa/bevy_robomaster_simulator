@@ -159,7 +159,6 @@ fn process_subscription(
     };
     let all_finite = cmd.yaw_deg.is_finite()
         && cmd.pitch_deg.is_finite()
-        && cmd.distance_m.is_finite()
         && cmd.yaw_vel_radps.is_finite()
         && cmd.pitch_vel_radps.is_finite();
     if let Some(rt) = exam_runtime.as_deref_mut() {
@@ -179,7 +178,7 @@ fn process_subscription(
         return;
     }
     // No solution from the solver: drop the target so the PID loop stops driving.
-    if cmd.distance_m == -1.0 {
+    if cmd.tracking == 0 {
         if let Some(launcher) = exam_launcher.as_deref_mut() {
             launcher.set_fire_intent(false);
         }
